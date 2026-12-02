@@ -377,3 +377,18 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; position: 
 .custom-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .custom-toast.error { border-color: var(--danger); color: var(--danger); }
 .custom-toast.success { border-color: var(--accent); color: var(--accent); }
+.message.assistant img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 8px;
+  margin: 12px 0;
+}
+.message.assistant img.chart-img {
+  background: #fff;
+  padding: 6px;
+}
+.message.assistant .mermaid {
+  overflow-x: auto;
+  padding: 8px 0;
+}
