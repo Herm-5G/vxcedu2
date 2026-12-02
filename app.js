@@ -425,23 +425,43 @@ async function renderAdminPayments() {
     const res = await adminFetch('/api/admin/payments');
     const { payments } = await res.json();
     if (!payments.length) { c.innerHTML = '<div class="admin-empty">No payment requests.</div>'; return; }
+    
+    // 🛠️ UPDATED: Always show a delete button, plus approve/reject if pending
     c.innerHTML = payments.map(p => `
       <div class="admin-payment-row">
         <div><strong>${esc(p.user_email)}</strong> · ${p.amount} UGX · <em>${p.status}</em></div>
         <div class="p-meta">Ref: <code>${esc(p.reference)}</code> · ${new Date(p.created_at).toLocaleString()}</div>
-        ${p.status === 'pending' ? `<div class="admin-actions">
-          <button class="admin-btn primary" data-approve="${p.id}">Approve</button>
-          <button class="admin-btn danger" data-reject="${p.id}">Reject</button>
-        </div>` : ''}
+        <div class="admin-actions">
+          ${p.status === 'pending' ? `
+            <button class="admin-btn primary" data-approve="${p.id}">Approve</button>
+            <button class="admin-btn danger" data-reject="${p.id}">Reject</button>
+          ` : ''}
+          <button class="admin-btn danger" data-delete-payment="${p.id}">Delete Record</button>
+        </div>
       </div>`).join('');
+
     c.querySelectorAll('button[data-approve]').forEach(b => b.onclick = async () => {
       await adminFetch('/api/admin/payment/approve', { method: 'POST', body: { payment_id: parseInt(b.dataset.approve) } });
       renderAdminPayments();
     });
+
     c.querySelectorAll('button[data-reject]').forEach(b => b.onclick = async () => {
       await adminFetch('/api/admin/payment/reject', { method: 'POST', body: { payment_id: parseInt(b.dataset.reject) } });
       renderAdminPayments();
     });
+
+    // 🛠️ NEW: Handle Delete Click
+    c.querySelectorAll('button[data-delete-payment]').forEach(b => b.onclick = async () => {
+      if (!(await showConfirm('Permanently delete this payment record?', 'Delete'))) return;
+      try {
+        await adminFetch('/api/admin/payment/delete', { method: 'POST', body: { payment_id: parseInt(b.dataset.deletePayment) } });
+        renderAdminPayments();
+        showToast('Payment record deleted', 'success');
+      } catch (e) {
+        showToast(friendlyError(e), 'error');
+      }
+    });
+
   } catch (e) {
     c.innerHTML = `<div class="admin-empty">${esc(friendlyError(e))}</div>`;
   }
