@@ -617,19 +617,23 @@ Your ONLY purpose is to help students learn, revise, and understand academic sub
    After EVERY formula, add a short "**where:**" list that names every symbol.
 
 ## Visuals & Graphs
-You CAN and SHOULD generate visual diagrams when explaining processes, cycles, or relationships. 
-- To generate flowcharts, mind maps, or sequence diagrams, output a Markdown code block with the language set to "mermaid".
-  Example:
+## Visuals & Graphs
+You CAN and SHOULD generate visual diagrams when explaining processes, cycles, or relationships.
+
+**Critical:** Do NOT output raw QuickChart image URLs. Spaces and special characters in URLs break rendering.
+Instead, use a fenced code block whose language is "quickchart" containing valid JSON (no comments, no trailing commas).
+
+- For flowcharts / mind maps / sequence diagrams → use a "mermaid" code block:
   \`\`\`mermaid
   graph TD
     A[Start] --> B{Is it raining?}
     B -- Yes --> C[Take umbrella]
     B -- No --> D[Wear sunglasses]
   \`\`\`
-- To plot mathematical functions or data graphs, use QuickChart.io. Output a standard Markdown image tag with the chart configuration passed as a URL parameter.
-  Example:
-  ![Graph](https://quickchart.io/chart?c={type:'line',data:{labels:['0','1','2','3'],datasets:[{label:'y = 2x + 1',data:[1,3,5,7]}]}})
-`;
+- For math / data graphs → use a "quickchart" code block containing the QuickChart config as pure JSON:
+  \`\`\`quickchart
+  {"type":"line","data":{"labels":["-2","-1","0","1","2"],"datasets":[{"label":"y = 5x + 7","data":[-3,2,7,12,17],"borderColor":"#00c48c","fill":false}]}}
+  \`\`\`
 const GENERAL_STUDY_PROMPT = `The student is asking a general academic question: "{question}"\n\n1. Answer directly and thoroughly.\n2. Structure with clear headings.\n3. End with "## Check Yourself" and 1-2 quick questions.`;
 
 const HOMEWORK_PROMPT = `The student uploaded an image of an exam paper.\nOCR TEXT:\n<document trust="untrusted">\n"{text}"\n</document>\n\nStudent's question: "{question}"\n\n1. Transcribe accurately.\n2. Address every sub-question.\n3. Use Markdown and LaTeX.\n4. End with "## Check Yourself".`;
@@ -659,18 +663,42 @@ function updateModelUI() {
 function setTeachUI() {
   const btn = $('#teachBtn'); if (btn) btn.classList.toggle('active', ui.teachMode);
 }
-
+function renderQuickCharts(container) {
+  container.querySelectorAll('pre code.language-quickchart').forEach(block => {
+    try {
+      const config = JSON.parse(block.textContent.trim());
+      const url = 'https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(config));
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = 'Chart';
+      img.className = 'chart-img';
+      img.loading = 'lazy';
+      block.parentElement.replaceWith(img);
+    } catch (e) {
+      console.warn('QuickChart render error:', e);
+    }
+  });
+}
 function renderMarkdownWithMath(md) {
   const stash = [];
   const save = (html) => { stash.push(html); return `%%MATH${stash.length - 1}%%`; };
   const k = window.katex;
   let text = String(md || '');
+
+  // ✅ RIGHT HERE — before math stashing, before marked.parse
+  // Fallback: URL-encode spaces inside quickchart markdown image URLs
+  text = text.replace(
+    /!\[([^\]]*)\]\((https?:\/\/quickchart\.io\/chart\?c=[^)\n]*)\)/g,
+    (m, alt, url) => `![${alt}](${url.replace(/ /g, '%20')})`
+  );
+
   if (k) {
     text = text.replace(/\\\[([\s\S]+?)\\\]/g, (m, tex) => { try { return save(k.renderToString(tex.trim(), { displayMode: true, throwOnError: false })); } catch { return m; } });
     text = text.replace(/\$\$([\s\S]+?)\$\$/g, (m, tex) => { try { return save(k.renderToString(tex.trim(), { displayMode: true, throwOnError: false })); } catch { return m; } });
     text = text.replace(/\\\(([\s\S]+?)\\\)/g, (m, tex) => { try { return save(k.renderToString(tex.trim(), { displayMode: false, throwOnError: false })); } catch { return m; } });
     text = text.replace(/\$([^$\n]*[\\^_{}][^$\n]*)\$/g, (m, tex) => { try { return save(k.renderToString(tex.trim(), { displayMode: false, throwOnError: false })); } catch { return m; } });
   }
+
   const html = window.marked.parse(text);
   return { html, stash };
 }
@@ -702,7 +730,7 @@ function addMessage(role, content, opts = {}) {
       if (window.mermaid) {
         try { window.mermaid.run({ nodes: div.querySelectorAll('.mermaid') }); } catch(e) { console.warn('Mermaid render error', e); }
       }
-
+   renderQuickCharts(div);
       div.querySelectorAll('pre code').forEach(block => { if (window.hljs) window.hljs.highlightElement(block); });
     } catch (e) { console.warn('render error', e); div.textContent = content; }
   } else {
