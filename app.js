@@ -529,7 +529,7 @@ async function loadAllDeps() {
     st.textContent = `.message.assistant .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; } .message.assistant .katex { font-size: 1.05em; }`;
     document.head.appendChild(st);
   }
-  const [pdfOk, dexieOk, markedOk, mammothOk, purifyOk, hljsOk, jszipOk, xlsxOk, tessOk, katexOk] = await Promise.all([
+  const [pdfOk, dexieOk, markedOk, mammothOk, purifyOk, hljsOk, jszipOk, xlsxOk, tessOk, katexOk, mermaidOk] = await Promise.all([
     loadDep('pdfjsLib', ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js']),
     loadDep('Dexie', ['https://cdn.jsdelivr.net/npm/dexie@4.0.8/dist/dexie.min.js']),
     loadDep('marked', ['https://cdn.jsdelivr.net/npm/marked@12/marked.min.js']),
@@ -540,11 +540,20 @@ async function loadAllDeps() {
     loadDep('XLSX', ['https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js']),
     loadDep('Tesseract', ['https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js']),
     loadDep('katex', ['https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js']),
+    loadDep('mermaid', ['https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js']) // 🛠️ Added Mermaid
   ]);
   if (pdfOk && window.pdfjsLib?.GlobalWorkerOptions) {
     try { pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; } catch (e) {}
   }
-  return { pdfOk, dexieOk, markedOk, mammothOk, purifyOk, hljsOk, jszipOk, xlsxOk, tessOk, katexOk };
+  
+  // 🛠️ Initialize Mermaid
+  if (mermaidOk && window.mermaid) {
+    try {
+      window.mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose' });
+    } catch(e) { console.warn('Mermaid init error', e); }
+  }
+
+  return { pdfOk, dexieOk, markedOk, mammothOk, purifyOk, hljsOk, jszipOk, xlsxOk, tessOk, katexOk, mermaidOk };
 }
 
 async function initEmbedderWorker() {
@@ -605,9 +614,22 @@ Your ONLY purpose is to help students learn, revise, and understand academic sub
 2. Use real-life analogies.
 3. Never fabricate facts.
 4. Use Markdown. Use LaTeX for maths, either $x^2$ or \\[ x^2 \\].
-   After EVERY formula, add a short "**where:**" list that names every symbol
-   in plain words so a student who has never seen the notation can read it.`;
+   After EVERY formula, add a short "**where:**" list that names every symbol.
 
+## Visuals & Graphs
+You CAN and SHOULD generate visual diagrams when explaining processes, cycles, or relationships. 
+- To generate flowcharts, mind maps, or sequence diagrams, output a Markdown code block with the language set to "mermaid".
+  Example:
+  \`\`\`mermaid
+  graph TD
+    A[Start] --> B{Is it raining?}
+    B -- Yes --> C[Take umbrella]
+    B -- No --> D[Wear sunglasses]
+  \`\`\`
+- To plot mathematical functions or data graphs, use QuickChart.io. Output a standard Markdown image tag with the chart configuration passed as a URL parameter.
+  Example:
+  ![Graph](https://quickchart.io/chart?c={type:'line',data:{labels:['0','1','2','3'],datasets:[{label:'y = 2x + 1',data:[1,3,5,7]}]}})
+`;
 const GENERAL_STUDY_PROMPT = `The student is asking a general academic question: "{question}"\n\n1. Answer directly and thoroughly.\n2. Structure with clear headings.\n3. End with "## Check Yourself" and 1-2 quick questions.`;
 
 const HOMEWORK_PROMPT = `The student uploaded an image of an exam paper.\nOCR TEXT:\n<document trust="untrusted">\n"{text}"\n</document>\n\nStudent's question: "{question}"\n\n1. Transcribe accurately.\n2. Address every sub-question.\n3. Use Markdown and LaTeX.\n4. End with "## Check Yourself".`;
@@ -665,9 +687,22 @@ function addMessage(role, content, opts = {}) {
   } else if (role === 'assistant' && opts.markdown && window.marked?.parse) {
     try {
       const { html, stash } = renderMarkdownWithMath(content);
-      let safe = window.DOMPurify ? window.DOMPurify.sanitize(html) : html;
+      let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'] }) : html;
       safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
       div.innerHTML = safe;
+      
+      // 🛠️ Render Mermaid diagrams
+      div.querySelectorAll('code.language-mermaid').forEach(block => {
+        const pre = block.parentElement;
+        const mermaidDiv = document.createElement('div');
+        mermaidDiv.className = 'mermaid';
+        mermaidDiv.textContent = block.textContent;
+        pre.replaceWith(mermaidDiv);
+      });
+      if (window.mermaid) {
+        try { window.mermaid.run({ nodes: div.querySelectorAll('.mermaid') }); } catch(e) { console.warn('Mermaid render error', e); }
+      }
+
       div.querySelectorAll('pre code').forEach(block => { if (window.hljs) window.hljs.highlightElement(block); });
     } catch (e) { console.warn('render error', e); div.textContent = content; }
   } else {
@@ -705,7 +740,6 @@ function addMessage(role, content, opts = {}) {
   }
   return div;
 }
-
 function addSuggestionChips(bubbleEl, sourceMd) {
   if (!bubbleEl || !sourceMd) return;
   const wantedHeadings = /(suggest|question|learn|explore|next|go deeper|keep going|further|want to|step further)/i;
