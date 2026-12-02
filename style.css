@@ -226,6 +226,12 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; position: 
   z-index: 2000; padding: 20px; backdrop-filter: blur(2px);
 }
 .modal-overlay.hidden { display: none; }
+
+/* 🛠️ FIX: Ensure confirm modals and paywalls appear ON TOP of the admin panel */
+#confirmModal, #paywallModal {
+  z-index: 3000; 
+}
+
 .modal-box {
   background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px; width: 100%;
   max-width: 320px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: 24px;
