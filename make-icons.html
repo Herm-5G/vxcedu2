@@ -1,0 +1,20 @@
+<!DOCTYPE html><html><body><canvas id="c"></canvas><script>
+function draw(size){
+  const c = document.getElementById('c');
+  c.width = c.height = size;
+  const x = c.getContext('2d');
+  x.scale(size/120, size/120);
+  x.fillStyle = '#000'; x.fillRect(0,0,120,120);
+  const g = x.createRadialGradient(60,60,0,60,60,56);
+  g.addColorStop(0,'rgba(0,196,140,0.5)'); g.addColorStop(1,'rgba(0,196,140,0)');
+  x.fillStyle = g; x.beginPath(); x.arc(60,60,56,0,Math.PI*2); x.fill();
+  x.strokeStyle='#00c48c'; x.lineWidth=4; x.lineCap='round';
+  x.beginPath(); x.arc(60,60,42,-Math.PI/4, Math.PI/2.2); x.stroke();
+  x.fillStyle='#00c48c'; x.beginPath(); x.arc(60,60,11,0,Math.PI*2); x.fill();
+  return c.toDataURL('image/png');
+}
+for (const s of [192,512]) {
+  const a = document.createElement('a');
+  a.href = draw(s); a.download = `icon-${s}.png`; a.click();
+}
+</script></body></html>
