@@ -784,7 +784,7 @@ async function exportToPDF(markdown, title, btnEl) {
 
   const originalText = btnEl.innerHTML;
   btnEl.innerHTML = `<span>Generating PDF...</span>`;
-  
+
   let cleanMd = markdown
     .replace(/^(Sure|Here is|I can help|Absolutely|Certainly|Let's|Of course)[^\n]*\n+/i, '')
     .replace(/## Check Yourself[\s\S]*/i, '')
@@ -793,30 +793,76 @@ async function exportToPDF(markdown, title, btnEl) {
     .replace(/^(As an AI|I'm an AI|I am an AI)[^\n]*\n+/i, '')
     .trim();
 
+  // Hidden zero-height wrapper keeps the element in the foreground layer for html2canvas
+  // without flashing on screen or getting skipped by mobile browsers
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'fixed';
+  wrapper.style.top = '0';
+  wrapper.style.left = '0';
+  wrapper.style.width = '210mm';
+  wrapper.style.height = '0';
+  wrapper.style.overflow = 'hidden';
+  wrapper.style.zIndex = '99999';
+
   const container = document.createElement('div');
   container.className = 'pdf-export-wrapper';
-  
-  // Force light mode styles for the PDF so text is visible
+  container.style.width = '210mm';
   container.style.background = '#ffffff';
   container.style.color = '#000000';
   container.style.padding = '20px';
+  container.style.boxSizing = 'border-box';
+  container.style.fontFamily = 'Arial, Helvetica, sans-serif';
+  container.style.lineHeight = '1.6';
 
   container.innerHTML = `
-    <div class="pdf-header" style="color: #000; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 20px;">
-      <p><strong>Name:</strong> _______________________</p>
-      <p><strong>Date:</strong> ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
-      <p><strong>Subject/Topic:</strong> ${esc(title.replace(/\?/g, '').trim())}</p>
+    <div class="pdf-header" style="color: #000000; border-bottom: 2px solid #000000; padding-bottom: 10px; margin-bottom: 20px;">
+      <p style="margin: 4px 0;"><strong>Name:</strong> _______________________</p>
+      <p style="margin: 4px 0;"><strong>Date:</strong> ${new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+      <p style="margin: 4px 0;"><strong>Subject/Topic:</strong> ${esc(title.replace(/\?/g, '').trim())}</p>
     </div>
-    <div class="pdf-body" style="color: #000;"></div>
+    <div class="pdf-body" style="color: #000000;"></div>
   `;
 
   const body = container.querySelector('.pdf-body');
   const { html, stash } = renderMarkdownWithMath(cleanMd);
-  let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'] }) : html;
+  let safe = window.DOMPurify
+    ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'] })
+    : html;
   safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
   body.innerHTML = safe;
 
-  // Render Mermaid
+  // Force black text across all generated elements unless inside a Mermaid diagram
+  body.querySelectorAll('p, li, h1, h2, h3, h4, strong, em, span, td, th, code, pre').forEach(el => {
+    if (!el.closest('.mermaid')) {
+      el.style.color = '#000000';
+      el.style.webkitTextFillColor = '#000000';
+    }
+  });
+
+  // Render QuickCharts with white background
+  const imageLoadPromises = [];
+  body.querySelectorAll('pre code.language-quickchart').forEach(block => {
+    try {
+      const config = JSON.parse(block.textContent.trim());
+      const url = 'https://quickchart.io' + encodeURIComponent(JSON.stringify(config));
+      const img = document.createElement('img');
+      img.src = url;
+      img.crossOrigin = 'anonymous';
+      img.style.maxWidth = '100%';
+      img.style.display = 'block';
+      img.style.margin = '12px 0';
+
+      const imgPromise = new Promise((resolve) => {
+        img.onload = resolve;
+        img.onerror = resolve;
+      });
+      imageLoadPromises.push(imgPromise);
+
+      block.parentElement.replaceWith(img);
+    } catch (e) {}
+  });
+
+  // Prepare Mermaid blocks
   body.querySelectorAll('code.language-mermaid').forEach(block => {
     const pre = block.parentElement;
     const mermaidDiv = document.createElement('div');
@@ -824,59 +870,38 @@ async function exportToPDF(markdown, title, btnEl) {
     mermaidDiv.textContent = block.textContent;
     pre.replaceWith(mermaidDiv);
   });
-  
-  if (window.mermaid) {
-    try { await window.mermaid.run({ nodes: body.querySelectorAll('.mermaid') }); } catch(e) {}
+
+  wrapper.appendChild(container);
+  document.body.appendChild(wrapper);
+
+  // Render Mermaid using light theme, then restore dark theme for the main chat UI
+  if (window.mermaid && body.querySelectorAll('.mermaid').length > 0) {
+    try {
+      window.mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+      await window.mermaid.run({ nodes: body.querySelectorAll('.mermaid') });
+      window.mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose' });
+    } catch (e) {
+      console.warn('Mermaid PDF render error:', e);
+    }
   }
 
-  // Render QuickCharts
-  const imageLoadPromises = [];
-  body.querySelectorAll('pre code.language-quickchart').forEach(block => {
-    try {
-      const config = JSON.parse(block.textContent.trim());
-      const url = 'https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(config));
-      const img = document.createElement('img');
-      img.src = url;
-      img.crossOrigin = 'anonymous';
-      img.style.maxWidth = '100%';
-      
-      // Wait for this image to load before generating PDF
-      const imgPromise = new Promise((resolve) => {
-        img.onload = resolve;
-        img.onerror = resolve; // Don't block PDF forever if image fails
-      });
-      imageLoadPromises.push(imgPromise);
-      
-      block.parentElement.replaceWith(img);
-    } catch (e) {}
-  });
-
-  // CRITICAL FIX: Render visibly but behind the scenes. 
-  // Mobile browsers fail to render -9999px elements.
-  container.style.position = 'fixed';
-  container.style.top = '0';
-  container.style.left = '0';
-  container.style.zIndex = '-9999'; 
-  container.style.width = '210mm'; // A4 Width
-  document.body.appendChild(container);
-
-  // Wait for all images to finish loading + extra buffer
+  // Wait for charts and fonts to settle
   await Promise.all(imageLoadPromises);
-  await new Promise(r => setTimeout(r, 1000)); 
+  await new Promise(r => setTimeout(r, 600));
 
   const opt = {
-    margin:       10,
-    filename:     `${title.replace(/[^a-z0-9]/gi, '_')}.pdf`,
-    image:        { type: 'jpeg', quality: 0.98 },
-    html2canvas:  { 
-      scale: 2, 
-      useCORS: true, 
-      letterRendering: true, 
+    margin: 10,
+    filename: `${title.replace(/[^a-z0-9]/gi, '_')}.pdf`,
+    image: { type: 'jpeg', quality: 0.98 },
+    html2canvas: {
+      scale: 2,
+      useCORS: true,
+      letterRendering: true,
       scrollY: 0,
-      backgroundColor: '#ffffff' // Force white background
+      backgroundColor: '#ffffff'
     },
-    jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' },
-    pagebreak:    { mode: ['avoid-all', 'css', 'legacy'] }
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+    pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
   };
 
   try {
@@ -886,10 +911,11 @@ async function exportToPDF(markdown, title, btnEl) {
     console.error(e);
     showToast('Failed to generate PDF', 'error');
   } finally {
-    document.body.removeChild(container);
+    document.body.removeChild(wrapper);
     btnEl.innerHTML = originalText;
   }
 }
+
 
 function addSuggestionChips(bubbleEl, sourceMd) {
   if (!bubbleEl || !sourceMd) return;
