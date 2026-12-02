@@ -605,9 +605,13 @@ Instead, use a fenced code block whose language is "quickchart" containing valid
     B -- "Yes" --> C["Take umbrella"]
     B -- "No" --> D["Wear sunglasses"]
   \`\`\`
+- For math / data graphs → use a "quickchart" code block containing the QuickChart config as pure JSON:
+  \`\`\`quickchart
+  {"type":"line","data":{"labels":["-2","-1","0","1","2"],"datasets":[{"label":"y = 5x + 7","data":[-3,2,7,12,17],"borderColor":"#00c48c","fill":false}]}}
+  \`\`\`
 
 ### STRICT Mermaid Syntax Rules (You must follow these to prevent rendering errors):
-1. **ALWAYS wrap node text in double quotes** if it contains spaces, parentheses `()`, brackets `[]`, or special characters. 
+1. **ALWAYS wrap node text in double quotes** if it contains spaces, parentheses \`()\`, brackets \`[]\`, or special characters. 
    - BAD: \`A[Nucleus (p+, n0)]\`
    - GOOD: \`A["Nucleus (p+, n0)"]\`
 2. **ALWAYS wrap link text in double quotes**. 
