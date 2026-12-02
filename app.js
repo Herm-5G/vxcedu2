@@ -830,14 +830,17 @@ async function exportToPDF(markdown, title, btnEl) {
     } catch (e) {}
   });
 
-  // CRITICAL FIX: Render visibly but behind the scenes. 
-  // Mobile browsers fail to render -9999px elements.
-  container.style.position = 'fixed';
-  container.style.top = '0';
-  container.style.left = '0';
-  container.style.zIndex = '-9999'; 
-  container.style.width = '210mm'; // A4 Width
-  document.body.appendChild(container);
+// Position absolutely (html2canvas handles it reliably),
+// positive z-index so it isn't hidden behind the clone's background,
+// and shove it off-screen so the user never sees it.
+container.style.position = 'absolute';
+container.style.top = '0';
+container.style.left = '0';
+container.style.width = '210mm';
+container.style.zIndex = '1';
+container.style.transform = 'translateX(-200vw)'; // off-screen but still in layout
+container.style.pointerEvents = 'none';
+document.body.appendChild(container);
 
   // Wait for all images to finish loading + extra buffer
   await Promise.all(imageLoadPromises);
@@ -847,12 +850,13 @@ async function exportToPDF(markdown, title, btnEl) {
     margin:       10,
     filename:     `${title.replace(/[^a-z0-9]/gi, '_')}.pdf`,
     image:        { type: 'jpeg', quality: 0.98 },
-    html2canvas:  { 
-      scale: 2, 
-      useCORS: true, 
-      letterRendering: true, 
-      scrollY: 0,
-      backgroundColor: '#ffffff' // Force white background
+    html2canvas: {
+  scale: 2,
+  useCORS: true,
+  scrollY: 0,
+  backgroundColor: '#ffffff',
+  windowWidth: 794,      // 210mm @ 96dpi — helps mobile report correct width
+  windowHeight: container.scrollHeight
     },
     jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' },
     pagebreak:    { mode: ['avoid-all', 'css', 'legacy'] }
