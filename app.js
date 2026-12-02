@@ -514,9 +514,19 @@ async function loadAllDeps() {
     try { pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; } catch (e) {}
   }
   if (mermaidOk && window.mermaid) {
-    try {
-      window.mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose' });
-    } catch(e) { console.warn('Mermaid init error', e); }
+  try {
+    window.mermaid.initialize({ 
+      startOnLoad: false, 
+      theme: 'dark', 
+      securityLevel: 'loose',
+      fontFamily: 'inherit',
+      flowchart: {
+        useMaxWidth: true, // Ensures diagrams don't overflow horizontally
+        htmlLabels: true,
+        curve: 'basis'
+      }
+    });
+  } catch(e) { console.warn('Mermaid init error', e); }
   }
 
   return { pdfOk, dexieOk, markedOk, mammothOk, purifyOk, hljsOk, jszipOk, xlsxOk, tessOk, katexOk, mermaidOk };
@@ -591,14 +601,21 @@ Instead, use a fenced code block whose language is "quickchart" containing valid
 - For flowcharts / mind maps / sequence diagrams → use a "mermaid" code block:
   \`\`\`mermaid
   graph TD
-    A[Start] --> B{Is it raining?}
-    B -- Yes --> C[Take umbrella]
-    B -- No --> D[Wear sunglasses]
+    A["Start (Node)"] --> B{"Is it raining?"}
+    B -- "Yes" --> C["Take umbrella"]
+    B -- "No" --> D["Wear sunglasses"]
   \`\`\`
-- For math / data graphs → use a "quickchart" code block containing the QuickChart config as pure JSON:
-  \`\`\`quickchart
-  {"type":"line","data":{"labels":["-2","-1","0","1","2"],"datasets":[{"label":"y = 5x + 7","data":[-3,2,7,12,17],"borderColor":"#00c48c","fill":false}]}}
-  \`\`\`
+
+### STRICT Mermaid Syntax Rules (You must follow these to prevent rendering errors):
+1. **ALWAYS wrap node text in double quotes** if it contains spaces, parentheses `()`, brackets `[]`, or special characters. 
+   - BAD: \`A[Nucleus (p+, n0)]\`
+   - GOOD: \`A["Nucleus (p+, n0)"]\`
+2. **ALWAYS wrap link text in double quotes**. 
+   - BAD: \`A -->|Orbit n=1| B\`
+   - GOOD: \`A -->|"Orbit n=1"| B\`
+3. **DO NOT use raw Unicode superscripts** (like ⁺, ⁻, ⁰). Use standard text like \`p+\`, \`n0\`, or \`e-\`.
+4. **DO NOT use \`<br/>\`** inside node labels. If you need a new line, quote the text. 
+   - GOOD: \`A["Line 1<br/>Line 2"]\`
 `;
 
 const GENERAL_STUDY_PROMPT = `The student is asking a general academic question: "{question}"\n\n1. Answer directly and thoroughly.\n2. Structure with clear headings.\n3. End with "## Check Yourself" and 1-2 quick questions.`;
