@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mofie-v3';
+const CACHE_NAME = 'mofie-v4';
 const ASSETS = [
   './',
   './index.html',
