@@ -108,9 +108,10 @@ function initGoogleSignIn() {
 
   const wrap = $('#googleBtnWrap');
   if (wrap) {
+    wrap.innerHTML = ''; // Clear any existing buttons to prevent duplicates
     google.accounts.id.renderButton(wrap, {
       theme: 'filled_black', size: 'large', shape: 'pill',
-      text: 'continue_with', width: 300,
+      text: 'signin_with', width: 300, // Changed from 'continue_with' to 'signin_with'
     });
   }
 
@@ -183,42 +184,50 @@ if (!document.getElementById('mofie-ui-fixes')) {
     }
     
     /* --- Paywall Modal Fixes (Make it smaller & neater) --- */
-    #paywallModal .modal-content {
+    #paywallModal .modal-box {
       padding: 24px 20px !important;
       border-radius: 24px !important;
-      max-width: 340px !important;
+      max-width: 320px !important;
       width: 90% !important;
+      text-align: center !important;
+      gap: 16px !important;
     }
-    #paywallModal h2 {
-      font-size: 1.1rem !important;
-      margin-bottom: 8px !important;
+    #paywallTitle {
+      font-size: 1.15rem !important;
+      margin-bottom: 4px !important;
     }
     #paywallMsg {
       font-size: 0.85rem !important;
-      margin-bottom: 16px !important;
+      margin-bottom: 8px !important;
       line-height: 1.4 !important;
     }
     #paywallPrice {
-      font-size: 1.8rem !important;
-      margin: 10px 0 !important;
+      font-size: 1.6rem !important;
+      margin: 4px 0 !important;
     }
     #paywallInstructions {
       font-size: 0.75rem !important;
       padding: 12px !important;
-      margin-bottom: 16px !important;
+      margin-bottom: 8px !important;
       line-height: 1.4 !important;
-      border-radius: 12px !important;
+      border-radius: 10px !important;
+      text-align: center !important;
     }
     #paywallRef {
-      font-size: 0.8rem !important;
-      padding: 12px !important;
-      margin-bottom: 20px !important;
-      border-radius: 12px !important;
+      font-size: 0.85rem !important;
+      padding: 10px !important;
+      margin-bottom: 8px !important;
+      border-radius: 10px !important;
+      text-align: center !important;
     }
     #paywallModal .modal-btn {
       font-size: 0.8rem !important;
       padding: 10px 16px !important;
       border-radius: 10px !important;
+    }
+    .paywall-note {
+      font-size: 0.65rem !important;
+      margin-top: 0 !important;
     }
   `;
   document.head.appendChild(style);
@@ -1433,7 +1442,6 @@ async function boot() {
     if (splash) { splash.classList.add('hidden'); setTimeout(() => splash.remove(), 800); }
   }
 }
-// Auto-detect session when app becomes visible
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !auth.user) {
     tryRestoreSession().then(restored => {
