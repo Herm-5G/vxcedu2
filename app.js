@@ -47,6 +47,25 @@ function friendlyError(err) {
   return safe ? `Mofie Study AI: ${safe}. Please try again later.` : 'Mofie Study AI: I ran into a problem. Please try again later.';
 }
 
+// ===== Custom In-App Toast =====
+function showToast(message, type = 'error') {
+  const existing = document.getElementById('customToast');
+  if (existing) existing.remove();
+  
+  const toast = document.createElement('div');
+  toast.id = 'customToast';
+  toast.className = `custom-toast ${type}`;
+  toast.textContent = message;
+  document.body.appendChild(toast);
+  
+  requestAnimationFrame(() => toast.classList.add('show'));
+  
+  setTimeout(() => {
+    toast.classList.remove('show');
+    setTimeout(() => toast.remove(), 300);
+  }, 3000);
+}
+
 // ===== auth helpers =====
 function saveAuth(token, user) {
   auth.token = token;
@@ -80,8 +99,12 @@ function updateUserUI() {
   const badge = $('#userBadge');
   if (q && badge) {
     if (u.premium) {
-      const hrs = Math.max(0, Math.ceil((u.premium_until - Date.now()) / 3600000));
-      q.textContent = `⭐ Premium · ${hrs}h`;
+      if (u.is_admin) {
+        q.textContent = `⭐ Admin · Unlimited`;
+      } else {
+        const hrs = Math.max(0, Math.ceil((u.premium_until - Date.now()) / 3600000));
+        q.textContent = `⭐ Premium · ${hrs}h`;
+      }
       badge.classList.add('premium');
     } else {
       q.textContent = `${u.trial_remaining} of ${u.trial_limit} free`;
@@ -103,28 +126,49 @@ function initGoogleSignIn() {
     client_id: GOOGLE_CLIENT_ID,
     callback: handleGoogleCredential,
     ux_mode: 'popup',
-    auto_select: true, // Auto-login if they have an active Google session
+    auto_select: false, // Prevent auto One Tap on load
+    itp_support: true,
   });
 
   const wrap = $('#googleBtnWrap');
   if (wrap) {
-    wrap.innerHTML = ''; // Clear any existing buttons to prevent duplicates
-    google.accounts.id.renderButton(wrap, {
-      theme: 'filled_black', size: 'large', shape: 'pill',
-      text: 'signin_with', width: 300, // Changed from 'continue_with' to 'signin_with'
+    wrap.innerHTML = `
+      <button id="customGoogleBtn" class="custom-google-btn">
+        <svg viewBox="0 0 48 48">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span>Sign in with Google</span>
+      </button>
+      <div id="authStatus" class="auth-status hidden"></div>
+    `;
+    
+    $('#customGoogleBtn').addEventListener('click', () => {
+      // Triggers One Tap overlay which drops down with accounts
+      google.accounts.id.prompt((notification) => {
+        // Fallback to standard popup if One Tap is blocked
+        if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+          wrap.innerHTML = ''; // Clear custom button
+          google.accounts.id.renderButton(wrap, {
+            theme: 'filled_black', size: 'large', shape: 'pill',
+            text: 'signin_with', width: 300,
+          });
+        }
+      });
     });
   }
-
-  // This triggers the "in-app" One Tap overlay
-  google.accounts.id.prompt((notification) => {
-    if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-      // If One Tap is blocked or skipped, the user will just use the button
-      console.log('One Tap skipped');
-    }
-  });
 }
 
 async function handleGoogleCredential(response) {
+  const statusEl = $('#authStatus');
+  if (statusEl) {
+    statusEl.textContent = 'Signing in...';
+    statusEl.className = 'auth-status success';
+    statusEl.classList.remove('hidden');
+  }
+
   try {
     const res = await fetch(WORKER_BASE_URL + '/api/auth/google', {
       method: 'POST',
@@ -136,11 +180,19 @@ async function handleGoogleCredential(response) {
       throw new Error(err.error || 'sign in failed');
     }
     const data = await res.json();
+    
+    if (statusEl) {
+      statusEl.textContent = data.is_new ? 'Signing up...' : 'Signing in...';
+    }
+    
     saveAuth(data.token, data.user);
     await loadPublicSettings();
     enterApp();
   } catch (e) {
-    alert(friendlyError(e));
+    if (statusEl) {
+      statusEl.textContent = 'Failed to sign in. Please try again.';
+      statusEl.className = 'auth-status error';
+    }
   }
 }
 
@@ -164,10 +216,6 @@ function enterApp() {
   renderDocsPanel();
   initEmbedderWorker();
 
-  // ==========================================
-  // 🎨 NEW UI FIXES & LOGOUT BUTTON
-  // ==========================================
-  
 if (!document.getElementById('mofie-ui-fixes')) {
   const style = document.createElement('style');
   style.id = 'mofie-ui-fixes';
@@ -183,7 +231,7 @@ if (!document.getElementById('mofie-ui-fixes')) {
       padding: 6px 12px !important;
     }
     
-    /* --- Paywall Modal Fixes (Make it smaller & neater) --- */
+    /* --- Paywall Modal Fixes --- */
     #paywallModal .modal-box {
       padding: 24px 20px !important;
       border-radius: 24px !important;
@@ -200,10 +248,6 @@ if (!document.getElementById('mofie-ui-fixes')) {
       font-size: 0.85rem !important;
       margin-bottom: 8px !important;
       line-height: 1.4 !important;
-    }
-    #paywallPrice {
-      font-size: 1.6rem !important;
-      margin: 4px 0 !important;
     }
     #paywallInstructions {
       font-size: 0.75rem !important;
@@ -238,15 +282,13 @@ if (!document.getElementById('mofie-ui-fixes')) {
   if (wipeBtn && !$('#logoutBtn')) {
     const logoutBtn = document.createElement('button');
     logoutBtn.id = 'logoutBtn';
-    // Copy the exact classes from the Wipe Data button so it looks the same
     logoutBtn.className = wipeBtn.className; 
     logoutBtn.innerHTML = 'Log Out';
-    logoutBtn.style.color = '#ff4d4d'; // Make text red
+    logoutBtn.style.color = '#ff4d4d'; 
     logoutBtn.onclick = () => {
       saveAuth(null, null);
       location.reload();
     };
-    // Insert it right next to the wipe button
     wipeBtn.parentNode.appendChild(logoutBtn); 
   }
 
@@ -254,9 +296,8 @@ if (!document.getElementById('mofie-ui-fixes')) {
   const upgradeBtn = $('#upgradeBtn');
   const cameraBtn = $('#imageInput')?.parentElement || $('#imageInput');
   if (upgradeBtn && cameraBtn) {
-    // Move the upgrade button to be the first item in the controls area
     cameraBtn.parentNode.insertBefore(upgradeBtn, cameraBtn);
-    upgradeBtn.style.marginBottom = '10px'; // Add a little spacing
+    upgradeBtn.style.marginBottom = '10px'; 
   }
 }
 
@@ -269,7 +310,6 @@ async function tryRestoreSession() {
       headers: { Authorization: `Bearer ${token}` } 
     });
     
-    // If the token is expired or invalid, clear it so they can login fresh
     if (!res.ok) {
       if (res.status === 401) saveAuth(null, null); 
       return false;
@@ -304,7 +344,6 @@ function showPaywall(paywallData) {
   const ps = auth.publicSettings || {};
   $('#paywallTitle').textContent = data.title || ps.paywall_title || 'Free trial used up';
   $('#paywallMsg').textContent = data.message || ps.paywall_message || '';
-  $('#paywallPrice').textContent = data.price || ps.price_ugx || '1000';
   $('#paywallInstructions').textContent = data.instructions || ps.payment_instructions || '';
   $('#paywallRef').value = '';
   $('#paywallModal').classList.remove('hidden');
@@ -312,17 +351,15 @@ function showPaywall(paywallData) {
 function hidePaywall() { $('#paywallModal').classList.add('hidden'); }
 
 async function submitPaymentRequest() {
-  // 1. Admin bypass: Don't let admins pay or crash the app
   if (auth.user?.is_admin) {
-    alert("You are the admin. You already have unlimited premium access!");
+    showToast("You are the admin. You already have unlimited premium access!", 'success');
     hidePaywall();
     return;
   }
 
-  // 2. Normal user flow
   const ref = $('#paywallRef').value.trim();
   if (!ref) { 
-    alert('Please paste your transaction ID'); 
+    showToast('Please paste your transaction ID', 'error'); 
     return; 
   }
   
@@ -333,7 +370,7 @@ async function submitPaymentRequest() {
     hidePaywall();
     addMessage('assistant', `**Payment request received.**\n\nReference: \`${esc(ref)}\`\n\nAn admin will verify your payment shortly. Once approved, your premium activates automatically the next time you refresh or send a message.`, { hideCopy: true });
   } catch (e) {
-    alert(friendlyError(e));
+    showToast(friendlyError(e), 'error');
   }
 }
 
@@ -365,7 +402,7 @@ async function adminLogin() {
     $('#adminLoginView').classList.add('hidden');
     $('#adminPanelView').classList.remove('hidden');
     loadAdminTab('users');
-  } catch (e) { alert(friendlyError(e)); }
+  } catch (e) { showToast(friendlyError(e), 'error'); }
 }
 
 async function adminFetch(path, opts = {}) {
@@ -421,7 +458,7 @@ async function renderAdminUsers() {
           if (act === 'revoke') await adminFetch('/api/admin/revoke', { method: 'POST', body: { user_id: id } });
           if (act === 'delete') await adminFetch('/api/admin/delete', { method: 'POST', body: { user_id: id } });
           renderAdminUsers();
-        } catch (e) { alert(friendlyError(e)); }
+        } catch (e) { showToast(friendlyError(e), 'error'); }
       };
     });
   } catch (e) {
@@ -482,7 +519,7 @@ async function renderAdminSettings() {
       const fd = new FormData(e.target);
       const body = Object.fromEntries(fd.entries());
       await adminFetch('/api/admin/settings', { method: 'POST', body });
-      alert('Saved');
+      showToast('Settings saved', 'success');
       await loadPublicSettings();
     };
   } catch (e) {
@@ -579,7 +616,6 @@ function embedInWorker(text) {
     worker.postMessage({ type: 'embed', id, text });
   });
 }
-
 
 // ===== prompts (unchanged) =====
 const RESEARCH_SYSTEM_PROMPT = `You are Mofie, an expert, strictly educational Study AI.
@@ -960,7 +996,7 @@ async function webSearch(query, max = 3) {
   } catch { return []; }
 }
 
-// ===== provider call — now sends auth =====
+// ===== provider call =====
 async function callProvider(name, system, user, signal, retries = 1, maxTokens = 4096, jsonMode = false) {
   const model = settings.models[name];
   if (!model) throw new Error('Service temporarily unavailable');
@@ -1142,14 +1178,13 @@ function buildLocalContext(local) {
   return local.map((d, i) => `[DOC ${i+1}] ${d.source} | page ${d.page || '?'}\n${d.text}`).join('\n\n---\n\n');
 }
 
-// ===== MAIN ASK — with quota check =====
+// ===== MAIN ASK =====
 async function ask(query) {
   if (!query.trim()) return;
   if (!db) return;
 
   if (selectedImages.length > 0) return processImages(selectedImages, query);
 
-  // Check + consume quota BEFORE hitting the AI
   setRunningState(true, 'Checking your allowance...');
   const quota = await consumeQuota();
   if (!quota.allowed) {
@@ -1359,7 +1394,7 @@ function wireEvents() {
 
   on('#imageInput', 'change', e => {
     const files = Array.from(e.target.files);
-    if (files.length > 5) alert("Up to 5 images at a time.");
+    if (files.length > 5) showToast("Up to 5 images at a time.", 'error');
     selectedImages = [...selectedImages, ...files].slice(0, 5);
     updateImagePreview(); e.target.value = '';
   });
@@ -1442,6 +1477,7 @@ async function boot() {
     if (splash) { splash.classList.add('hidden'); setTimeout(() => splash.remove(), 800); }
   }
 }
+// Auto-detect session when app becomes visible
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !auth.user) {
     tryRestoreSession().then(restored => {
