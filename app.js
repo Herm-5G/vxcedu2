@@ -763,7 +763,7 @@ async function exportToPDF(markdown, title, btnEl) {
 
   const originalText = btnEl.innerHTML;
   btnEl.innerHTML = `<span>Generating PDF...</span>`;
-  
+
   let cleanMd = markdown
     .replace(/^(Sure|Here is|I can help|Absolutely|Certainly|Let's|Of course)[^\n]*\n+/i, '')
     .replace(/## Check Yourself[\s\S]*/i, '')
@@ -772,13 +772,26 @@ async function exportToPDF(markdown, title, btnEl) {
     .replace(/^(As an AI|I'm an AI|I am an AI)[^\n]*\n+/i, '')
     .trim();
 
+  const overlay = document.createElement('div');
+  Object.assign(overlay.style, {
+    position: 'fixed',
+    inset: '0',
+    zIndex: '99999',
+    background: '#ffffff',
+    opacity: '0.01',
+    pointerEvents: 'none',
+    overflow: 'hidden'
+  });
+
   const container = document.createElement('div');
   container.className = 'pdf-export-wrapper';
-  
-  // Force light mode styles for the PDF so text is visible
-  container.style.background = '#ffffff';
-  container.style.color = '#000000';
-  container.style.padding = '20px';
+  Object.assign(container.style, {
+    background: '#ffffff',
+    color: '#000000',
+    padding: '20px',
+    width: '190mm',
+    margin: '0 auto'
+  });
 
   container.innerHTML = `
     <div class="pdf-header" style="color: #000; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 20px;">
@@ -791,11 +804,13 @@ async function exportToPDF(markdown, title, btnEl) {
 
   const body = container.querySelector('.pdf-body');
   const { html, stash } = renderMarkdownWithMath(cleanMd);
-  let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'] }) : html;
+  let safe = window.DOMPurify
+    ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'] })
+    : html;
   safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
   body.innerHTML = safe;
 
-  // Render Mermaid
+  // Render Mermaid safely
   body.querySelectorAll('code.language-mermaid').forEach(block => {
     const pre = block.parentElement;
     const mermaidDiv = document.createElement('div');
@@ -803,63 +818,55 @@ async function exportToPDF(markdown, title, btnEl) {
     mermaidDiv.textContent = block.textContent;
     pre.replaceWith(mermaidDiv);
   });
-  
+
   if (window.mermaid) {
-    try { await window.mermaid.run({ nodes: body.querySelectorAll('.mermaid') }); } catch(e) {}
+    try {
+      await window.mermaid.run({ nodes: body.querySelectorAll('.mermaid') });
+    } catch (e) {
+      body.querySelectorAll('.mermaid').forEach(el => el.remove());
+    }
   }
 
-  // Render QuickCharts
-  const imageLoadPromises = [];
-  body.querySelectorAll('pre code.language-quickchart').forEach(block => {
+  // Convert QuickCharts to inline Data URLs so html2canvas never blanks them
+  const chartPromises = Array.from(body.querySelectorAll('pre code.language-quickchart')).map(async (block) => {
     try {
       const config = JSON.parse(block.textContent.trim());
-      const url = 'https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(config));
-      const img = document.createElement('img');
-      img.src = url;
-      img.crossOrigin = 'anonymous';
-      img.style.maxWidth = '100%';
-      
-      // Wait for this image to load before generating PDF
-      const imgPromise = new Promise((resolve) => {
-        img.onload = resolve;
-        img.onerror = resolve; // Don't block PDF forever if image fails
+      const url = 'https://quickchart.io' + encodeURIComponent(JSON.stringify(config));
+      const resp = await fetch(url);
+      const blob = await resp.blob();
+      const dataUrl = await new Promise((res) => {
+        const reader = new FileReader();
+        reader.onloadend = () => res(reader.result);
+        reader.readAsDataURL(blob);
       });
-      imageLoadPromises.push(imgPromise);
-      
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.style.maxWidth = '100%';
       block.parentElement.replaceWith(img);
-    } catch (e) {}
+    } catch (e) {
+      block.parentElement.remove();
+    }
   });
 
-// Position absolutely (html2canvas handles it reliably),
-// positive z-index so it isn't hidden behind the clone's background,
-// and shove it off-screen so the user never sees it.
-container.style.position = 'absolute';
-container.style.top = '0';
-container.style.left = '0';
-container.style.width = '210mm';
-container.style.zIndex = '1';
-container.style.transform = 'translateX(-200vw)'; // off-screen but still in layout
-container.style.pointerEvents = 'none';
-document.body.appendChild(container);
+  overlay.appendChild(container);
+  document.body.appendChild(overlay);
 
-  // Wait for all images to finish loading + extra buffer
-  await Promise.all(imageLoadPromises);
-  await new Promise(r => setTimeout(r, 1000)); 
+  await Promise.all(chartPromises);
+  await new Promise(r => setTimeout(r, 400));
 
   const opt = {
-    margin:       10,
-    filename:     `${title.replace(/[^a-z0-9]/gi, '_')}.pdf`,
-    image:        { type: 'jpeg', quality: 0.98 },
+    margin: 10,
+    filename: `${title.replace(/[^a-z0-9]/gi, '_') || 'Mofie_Notes'}.pdf`,
+    image: { type: 'jpeg', quality: 0.98 },
     html2canvas: {
-  scale: 2,
-  useCORS: true,
-  scrollY: 0,
-  backgroundColor: '#ffffff',
-  windowWidth: 794,      // 210mm @ 96dpi — helps mobile report correct width
-  windowHeight: container.scrollHeight
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      scrollX: 0,
+      scrollY: 0
     },
-    jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' },
-    pagebreak:    { mode: ['avoid-all', 'css', 'legacy'] }
+    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+    pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
   };
 
   try {
@@ -869,10 +876,11 @@ document.body.appendChild(container);
     console.error(e);
     showToast('Failed to generate PDF', 'error');
   } finally {
-    document.body.removeChild(container);
+    document.body.removeChild(overlay);
     btnEl.innerHTML = originalText;
   }
 }
+
 
 function addSuggestionChips(bubbleEl, sourceMd) {
   if (!bubbleEl || !sourceMd) return;
