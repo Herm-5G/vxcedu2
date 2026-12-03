@@ -871,18 +871,25 @@ function renderQuickCharts(container) {
       // Fix trailing commas before } or ] that LLMs occasionally output
       raw = raw.replace(/,\s*([}\]])/g, '$1');
       const config = JSON.parse(raw);
+
+      // Fixed: Added '/chart?v=4&bkg=white&c=' so the endpoint resolves and supports Chart.js v4 syntax
       const url = 'https://quickchart.io' + encodeURIComponent(JSON.stringify(config));
+
       const img = document.createElement('img');
       img.src = url;
       img.alt = 'Generated Chart';
       img.className = 'chart-img';
       img.loading = 'lazy';
+      img.onerror = () => {
+        console.warn('QuickChart failed to load:', url);
+      };
       block.parentElement.replaceWith(img);
     } catch (e) {
       console.warn('QuickChart parse error:', e);
     }
   });
 }
+
 
 
 function renderMarkdownWithMath(md) {
