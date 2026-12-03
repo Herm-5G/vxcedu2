@@ -25,7 +25,7 @@ body {
   position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center;
   justify-content: center; z-index: 9999; opacity: 1; transition: opacity 0.8s ease;
 }
-.splash-screen.hidden { opacity: 0; pointer-events: none; }
+.splash-screen.hidden { opacity: 0; pointer-events: none; visibility: hidden; }
 .splash-inner { display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .splash-logo { width: 120px; height: 120px; animation: pulseLogo 2s infinite ease-in-out; }
 .splash-glow { animation: fadeGlow 2s infinite ease-in-out; }
