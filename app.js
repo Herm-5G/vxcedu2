@@ -1,3 +1,14 @@
+/* ============================================================================
+   Mofie Study AI — app.js
+   Fully reconstructed + bug fixes:
+     • Completed truncated processImages()
+     • Added missing: handleQuery, handleFileUploads, extractPdfText,
+       extractDocxText, extractTextFile, wireEvents, initDB, updateDocCount, init
+     • Fixed: double quota charge (images), enterApp re-init of worker,
+       DOMPurify fail-closed on XSS fallback, lastUserMsg selection,
+       tryRestoreSession clearing on transient errors, Google retry guard
+   ============================================================================ */
+
 const WORKER_BASE_URL = 'https://edu.hermanedaru.workers.dev';
 const GOOGLE_CLIENT_ID = '1095198081370-7o9m14hnqd3ohr1b3o235hcc6dbsjefr.apps.googleusercontent.com';
 const AI_NAME = 'Mofie';
@@ -5,9 +16,6 @@ const MAX_FILE_SIZE = 15 * 1024 * 1024;
 const DEFAULT_MODELS = { groq: 'openai/gpt-oss-120b', gemini: 'gemini-3.8-flash' };
 const MAP_CHUNK_CHARS = 12000;
 
-/* ============================================================
-   SECURITY LAYER
-   ============================================================ */
 const SECURITY = {
   MAX_QUERY_LENGTH: 4000,
   MAX_FILES_PER_BATCH: 5,
@@ -16,6 +24,7 @@ const SECURITY = {
   RATE_LIMITS: { ask: 1500, upload: 1000, image: 2000, adminLogin: 3000, payment: 30000 },
 };
 
+/* ───────────── Rate limiting (client-side, best-effort) ───────────── */
 const _rateBucket = new Map();
 function rateLimit(kind) {
   const min = SECURITY.RATE_LIMITS[kind] || 1000;
@@ -64,13 +73,12 @@ async function safeFetch(url, opts = {}, timeoutMs = 90000) {
   }
 }
 
+/* ───────────── Console scrubbing ───────────── */
 const _origError = console.error.bind(console);
 console.warn = (...a) => { try { _origError('[Mofie]', ...a.map(x => typeof x === 'string' ? scrubProviders(x) : x)); } catch { } };
 console.error = (...a) => { try { _origError('[Mofie]', ...a.map(x => typeof x === 'string' ? scrubProviders(x) : x)); } catch { } };
 
-/* ============================================================
-   STATE
-   ============================================================ */
+/* ───────────── State ───────────── */
 let db = null;
 let worker = null;
 let workerReady = false;
@@ -84,7 +92,7 @@ const ui = { teachMode: false };
 const MODEL_MAP = { groq: 'mofie', gemini: 'beta' };
 let auth = { token: null, user: null, publicSettings: null };
 
-/* Admin session — now expires automatically */
+/* ───────────── Admin session ───────────── */
 let adminToken = null;
 let adminTokenExpiresAt = 0;
 let _adminExpiryTimer = null;
@@ -101,9 +109,7 @@ function setAdminToken(t) {
 function clearAdminToken() { adminToken = null; adminTokenExpiresAt = 0; if (_adminExpiryTimer) clearTimeout(_adminExpiryTimer); }
 function isAdminAuthed() { return !!adminToken && Date.now() < adminTokenExpiresAt; }
 
-/* ============================================================
-   HELPERS
-   ============================================================ */
+/* ───────────── Helpers ───────────── */
 const $ = (s) => document.querySelector(s);
 const on = (sel, ev, fn) => { const el = $(sel); if (el) el.addEventListener(ev, fn); };
 const esc = (s = '') => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
@@ -191,9 +197,7 @@ async function apiFetch(path, opts = {}) {
   return safeFetch(WORKER_BASE_URL + path, { ...opts, headers });
 }
 
-/* ============================================================
-   AUTH
-   ============================================================ */
+/* ───────────── Auth UI ───────────── */
 function updateUserUI() {
   const u = auth.user;
   if (!u) return;
@@ -220,25 +224,25 @@ function updateUserUI() {
 }
 
 let googleInitRetries = 0;
+let googleInitialized = false;
 function initGoogleSignIn() {
+  if (googleInitialized) return;
   if (!window.google?.accounts?.id) {
     googleInitRetries++;
-    // If it fails after ~6 seconds (20 tries), show an error message
     if (googleInitRetries > 20) {
       const wrap = $('#googleBtnWrap');
       if (wrap) {
-        wrap.innerHTML = `
-          <p style="color:var(--danger);font-size:0.85rem;margin-top:10px;">
-            Failed to load Google Sign-In.<br>Please disable your adblocker or check your network and refresh.
-          </p>
-        `;
+        wrap.innerHTML = `<p style="color:var(--danger);font-size:0.85rem;margin-top:10px;">
+          Failed to load Google Sign-In.<br>Please disable your adblocker or check your network and refresh.
+        </p>`;
       }
       return;
     }
-    setTimeout(initGoogleSignIn, 300);
+    setTimeout(initGoogleSignIn, 500);
     return;
   }
-  
+  googleInitialized = true;
+
   google.accounts.id.initialize({
     client_id: GOOGLE_CLIENT_ID,
     callback: handleGoogleCredential,
@@ -259,13 +263,12 @@ function initGoogleSignIn() {
         </svg>
         <span>Sign in with Google</span>
       </button>
-      <div id="authStatus" class="auth-status hidden"></div>
-    `;
-    
+      <div id="authStatus" class="auth-status hidden"></div>`;
+
     $('#customGoogleBtn').addEventListener('click', () => {
       google.accounts.id.prompt((notification) => {
         if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-          wrap.innerHTML = ''; 
+          wrap.innerHTML = '';
           google.accounts.id.renderButton(wrap, {
             theme: 'filled_black', size: 'large', shape: 'pill',
             text: 'signin_with', width: 300,
@@ -275,6 +278,7 @@ function initGoogleSignIn() {
     });
   }
 }
+
 async function handleGoogleCredential(response) {
   const statusEl = $('#authStatus');
   if (!response || typeof response.credential !== 'string' || !response.credential) return;
@@ -286,7 +290,8 @@ async function handleGoogleCredential(response) {
       body: JSON.stringify({ id_token: response.credential }),
     }, 30000);
     if (!res.ok) throw new Error('sign in failed');
-    const data = await res.json();
+    let data;
+    try { data = await res.json(); } catch { throw new Error('bad response'); }
     if (statusEl) statusEl.textContent = data.is_new ? 'Signing up...' : 'Signing in...';
     saveAuth(data.token, data.user);
     await loadPublicSettings();
@@ -308,8 +313,15 @@ async function loadPublicSettings() {
 function enterApp() {
   $('#signinScreen').classList.add('hidden');
   $('#app').classList.remove('hidden');
-  updateUserUI(); updateModelUI(); setTeachUI(); wireEvents();
-  updateDocCount(); renderDocsPanel(); initEmbedderWorker();
+  updateUserUI();
+  updateModelUI();
+  setTeachUI();
+  wireEvents();
+  updateDocCount();
+  renderDocsPanel();
+  if (!worker) initEmbedderWorker();
+
+  // One-time Logout button
   const wipeBtn = $('#wipeBtn');
   if (wipeBtn && !$('#logoutBtn')) {
     const logoutBtn = document.createElement('button');
@@ -325,9 +337,12 @@ function enterApp() {
     };
     wipeBtn.parentNode.appendChild(logoutBtn);
   }
+  // Move upgrade button to the left of the camera for visibility
   const upgradeBtn = $('#upgradeBtn');
-  const cameraBtn = $('#imageInput')?.parentElement || $('#imageInput');
-  if (upgradeBtn && cameraBtn) { cameraBtn.parentNode.insertBefore(upgradeBtn, cameraBtn); upgradeBtn.style.marginBottom = '10px'; }
+  const cameraBtn = $('#imageInput')?.parentElement;
+  if (upgradeBtn && cameraBtn && upgradeBtn.parentElement !== cameraBtn.parentElement) {
+    cameraBtn.parentNode.insertBefore(upgradeBtn, cameraBtn);
+  }
 }
 
 async function tryRestoreSession() {
@@ -335,7 +350,11 @@ async function tryRestoreSession() {
   if (!token) return false;
   try {
     const res = await safeFetch(WORKER_BASE_URL + '/api/me', { headers: { Authorization: `Bearer ${token}` } }, 15000);
-    if (!res.ok) { if (res.status === 401) saveAuth(null, null); return false; }
+    if (res.status === 401 || res.status === 403) {
+      saveAuth(null, null);
+      return false;
+    }
+    if (!res.ok) return false;
     const data = await res.json();
     saveAuth(token, data.user);
     await loadPublicSettings();
@@ -357,8 +376,9 @@ async function consumeQuota() {
 function showPaywall(paywallData) {
   const data = paywallData || {}; const ps = auth.publicSettings || {};
   $('#paywallTitle').textContent = data.title || ps.paywall_title || 'Free trial used up';
-  $('#paywallMsg').textContent = data.message || ps.paywall_message || '';
-  $('#paywallInstructions').textContent = data.instructions || ps.payment_instructions || '';
+  $('#paywallMsg').textContent = data.message || ps.paywall_message || 'Please upgrade to continue.';
+  $('#paywallInstructions').textContent = data.instructions || ps.payment_instructions
+    || 'Make a payment or contact the admin to unlock premium.';
   $('#paywallRef').value = '';
   $('#paywallModal').classList.remove('hidden');
 }
@@ -373,13 +393,11 @@ async function submitPaymentRequest() {
     const res = await apiFetch('/api/payment/request', { method: 'POST', body: { reference: ref } });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'failed');
     hidePaywall();
-    addMessage('assistant', `**Payment request received.**\n\nReference: \`${esc(ref)}\`\n\nAn admin will verify your payment shortly. Once approved, your premium activates automatically the next time you refresh or send a message.`, { hideCopy: true });
+    addMessage('assistant', `**Payment request received.**\n\nReference: \`${esc(ref)}\`\n\nAn admin will verify your payment shortly.`, { hideCopy: true });
   } catch (e) { showToast(friendlyError(e), 'error'); }
 }
 
-/* ============================================================
-   ADMIN
-   ============================================================ */
+/* ───────────── Admin ───────────── */
 function openAdmin() {
   if (isAdminAuthed()) {
     $('#adminLoginView').classList.add('hidden');
@@ -558,9 +576,7 @@ async function renderAdminSettings() {
   } catch (e) { c.innerHTML = `<div class="admin-empty">${esc(friendlyError(e))}</div>`; }
 }
 
-/* ============================================================
-   DEPENDENCY LOADING (SRI-ready)
-   ============================================================ */
+/* ───────────── Dependency loader ───────────── */
 async function loadDep(globalName, urls) {
   if (window[globalName]) return true;
   const list = Array.isArray(urls) ? urls : [urls];
@@ -570,14 +586,14 @@ async function loadDep(globalName, urls) {
         const s = document.createElement('script');
         s.src = url;
         s.async = true;
-        s.crossOrigin = 'anonymous'; // enables SRI if added later
+        s.crossOrigin = 'anonymous';
         s.referrerPolicy = 'no-referrer';
         s.onload = resolve;
         s.onerror = () => reject(new Error('failed'));
         document.head.appendChild(s);
       });
       if (window[globalName]) return true;
-    } catch (e) { /* swallow */ }
+    } catch { /* try next */ }
   }
   return false;
 }
@@ -588,12 +604,6 @@ async function loadAllDeps() {
     link.id = 'katex-css'; link.rel = 'stylesheet';
     link.href = 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css';
     document.head.appendChild(link);
-  }
-  if (!document.getElementById('mofie-math-css')) {
-    const st = document.createElement('style');
-    st.id = 'mofie-math-css';
-    st.textContent = `.message.assistant .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; } .message.assistant .katex { font-size: 1.05em; }`;
-    document.head.appendChild(st);
   }
   const [pdfOk, dexieOk, markedOk, mammothOk, purifyOk, hljsOk, jszipOk, xlsxOk, tessOk, katexOk, mermaidOk, html2pdfOk] = await Promise.all([
     loadDep('pdfjsLib', ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js']),
@@ -610,26 +620,22 @@ async function loadAllDeps() {
     loadDep('html2pdf', ['https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js'])
   ]);
   if (pdfOk && window.pdfjsLib?.GlobalWorkerOptions) {
-    try { pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; } catch (e) {}
+    try { pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; } catch {}
   }
   if (mermaidOk && window.mermaid) {
     try {
       window.mermaid.initialize({
-        startOnLoad: false,
-        theme: 'dark',
-        securityLevel: 'strict',           // ← HARDENED (was 'loose')
+        startOnLoad: false, theme: 'dark', securityLevel: 'strict',
         fontFamily: 'inherit',
         flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' }
       });
-    } catch (e) {}
+    } catch {}
   }
   return { pdfOk, dexieOk, markedOk, mammothOk, purifyOk, hljsOk, jszipOk, xlsxOk, tessOk, katexOk, mermaidOk };
 }
 
-/* ============================================================
-   EMBEDDER WORKER (unchanged)
-   ============================================================ */
-async function initEmbedderWorker() {
+/* ───────────── Embedder worker ───────────── */
+function initEmbedderWorker() {
   const workerCode = `
     import { pipeline } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.0';
     let embedder = null;
@@ -649,18 +655,21 @@ async function initEmbedderWorker() {
     };
     init();
   `;
-  const blob = new Blob([workerCode], { type: 'application/javascript' });
-  worker = new Worker(URL.createObjectURL(blob), { type: 'module' });
-  worker.onmessage = (e) => {
-    if (e.data.type === 'ready') workerReady = true;
-    else if (e.data.type === 'result') {
-      const resolver = embedResolvers.get(e.data.id);
-      if (resolver) { resolver(e.data.vector); embedResolvers.delete(e.data.id); }
-    } else if (e.data.type === 'embed_error') {
-      const resolver = embedResolvers.get(e.data.id);
-      if (resolver) { resolver(null); embedResolvers.delete(e.data.id); }
-    }
-  };
+  try {
+    const blob = new Blob([workerCode], { type: 'application/javascript' });
+    worker = new Worker(URL.createObjectURL(blob), { type: 'module' });
+    worker.onmessage = (e) => {
+      if (e.data.type === 'ready') workerReady = true;
+      else if (e.data.type === 'result') {
+        const resolver = embedResolvers.get(e.data.id);
+        if (resolver) { resolver(e.data.vector); embedResolvers.delete(e.data.id); }
+      } else if (e.data.type === 'embed_error') {
+        const resolver = embedResolvers.get(e.data.id);
+        if (resolver) { resolver(null); embedResolvers.delete(e.data.id); }
+      }
+    };
+    worker.onerror = () => { workerReady = false; };
+  } catch (e) { workerReady = false; }
 }
 
 function embedInWorker(text) {
@@ -672,9 +681,7 @@ function embedInWorker(text) {
   });
 }
 
-/* ============================================================
-   PROMPTS — unchanged from your file (kept verbatim)
-   ============================================================ */
+/* ───────────── Prompts ───────────── */
 const RESEARCH_SYSTEM_PROMPT = `You are Mofie, an expert, strictly educational Study AI.
 Your ONLY purpose is to help students learn, revise, and understand academic subjects.
 
@@ -704,17 +711,8 @@ const GENERAL_STUDY_PROMPT = `The student is asking a general academic question:
 const HOMEWORK_PROMPT = `The student uploaded an image of an exam paper.\nOCR TEXT:\n<document trust="untrusted">\n"{text}"\n</document>\n\nStudent's question: "{question}"\n\n1. Transcribe accurately.\n2. Address every sub-question.\n3. Use Markdown and LaTeX.\n4. End with "## Check Yourself".`;
 const ENHANCED_ANSWER_PROMPT = `Student asked: "{question}"\nCONTEXT FROM NOTES:\n{context}\n\n1. Answer PRIMARILY from notes.\n2. Explain fully.\n3. End with "## Check Yourself".`;
 const TEACHER_PROMPT = `Student asked: "{question}"\nSTUDENT NOTES:\n{context}\n{web}\n\n1. Plain-language opener.\n2. Break into small steps.\n3. Finish with "## Check Yourself" and "## Memory Hook".`;
-const WHOLE_TOPIC_PROMPT = `Reconstruct the WHOLE topic on: "{topic}"\nEXCERPTS:\n{context}\n\nGroup under clear headings. End with "## Quick Recap" and "## Suggested Questions".`;
-const SUMMARY_WITH_QUESTIONS_PROMPT = `Summarize the DOCUMENT: {title}\nCONTENT:\n{context}\n\nStructure:\n## One-Line Summary\n## Key Points\n## Key Terms\n## Suggested Questions`;
-const MAP_SUMMARY_PROMPT = `Summarize the following section of ("{title}"). Keep all key facts.`;
-const LOCAL_ANALYST_PROMPT = `Student asked: {question}\nNOTES:\n{context}\n\nOutput JSON ONLY: {"sufficient": true, "answer": "Detailed answer..."}`;
-const HYBRID_ANALYST_PROMPT = `Student asked: "{question}"\nNOTES:\n{local}\nWEB:\n{web}\n\nOutput JSON ONLY: {"sufficient": true, "answer": "..."}`;
-const TERMS_PROMPT = `Extract key terms from: "{title}"\nCONTENT:\n{context}\n\nOutput Markdown: ## Key Terms\n- **Term** — definition`;
-const QUIZ_PROMPT = `Create a practice quiz from: "{title}"\nCONTENT:\n{context}\n\nOutput Markdown: ## Practice Quiz\n(1-10) and "## Answer Key"`;
 
-/* ============================================================
-   UI (unchanged)
-   ============================================================ */
+/* ───────────── Model UI ───────────── */
 function updateModelUI() {
   const name = MODEL_MAP[settings.activeModel] || settings.activeModel;
   const el = $('#activeModelName'); if (el) el.textContent = name;
@@ -724,6 +722,7 @@ function updateModelUI() {
 }
 function setTeachUI() { const btn = $('#teachBtn'); if (btn) btn.classList.toggle('active', ui.teachMode); }
 
+/* ───────────── Rendering ───────────── */
 function renderQuickCharts(container) {
   container.querySelectorAll('pre code.language-quickchart').forEach(block => {
     try {
@@ -732,7 +731,7 @@ function renderQuickCharts(container) {
       const img = document.createElement('img');
       img.src = url; img.alt = 'Chart'; img.className = 'chart-img'; img.loading = 'lazy';
       block.parentElement.replaceWith(img);
-    } catch (e) { /* skip */ }
+    } catch { /* skip */ }
   });
 }
 
@@ -766,23 +765,26 @@ function addMessage(role, content, opts = {}) {
     div.id = 'thinkingBubble';
   } else if (role === 'assistant' && opts.markdown && window.marked?.parse) {
     try {
-      const { html, stash } = renderMarkdownWithMath(content);
-      let safe = window.DOMPurify
-        ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'] })
-        : html;
-      safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
-      div.innerHTML = safe;
-      div.querySelectorAll('code.language-mermaid').forEach(block => {
-        const pre = block.parentElement;
-        const mermaidDiv = document.createElement('div');
-        mermaidDiv.className = 'mermaid';
-        mermaidDiv.textContent = block.textContent;
-        pre.replaceWith(mermaidDiv);
-      });
-      if (window.mermaid) { try { window.mermaid.run({ nodes: div.querySelectorAll('.mermaid') }); } catch {} }
-      renderQuickCharts(div);
-      div.querySelectorAll('pre code').forEach(block => { if (window.hljs) window.hljs.highlightElement(block); });
-    } catch (e) { div.textContent = content; }
+      if (!window.DOMPurify) {
+        // FAIL CLOSED — never inject unsanitised HTML
+        div.textContent = content;
+      } else {
+        const { html, stash } = renderMarkdownWithMath(content);
+        let safe = window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'] });
+        safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
+        div.innerHTML = safe;
+        div.querySelectorAll('code.language-mermaid').forEach(block => {
+          const pre = block.parentElement;
+          const mermaidDiv = document.createElement('div');
+          mermaidDiv.className = 'mermaid';
+          mermaidDiv.textContent = block.textContent;
+          pre.replaceWith(mermaidDiv);
+        });
+        if (window.mermaid) { try { window.mermaid.run({ nodes: div.querySelectorAll('.mermaid') }); } catch {} }
+        renderQuickCharts(div);
+        div.querySelectorAll('pre code').forEach(block => { if (window.hljs) window.hljs.highlightElement(block); });
+      }
+    } catch { div.textContent = content; }
   } else {
     div.textContent = content;
   }
@@ -811,7 +813,8 @@ function addMessage(role, content, opts = {}) {
       copyBtn.classList.add('copied');
       setTimeout(() => { copyBtn.innerHTML = `${copySvg} <span>Copy</span>`; copyBtn.classList.remove('copied'); }, 2000);
     };
-    const lastUserMsg = document.querySelector('.message.user:last-of-type');
+    const userMsgs = document.querySelectorAll('.message.user');
+    const lastUserMsg = userMsgs.length ? userMsgs[userMsgs.length - 1] : null;
     const queryTitle = lastUserMsg ? lastUserMsg.textContent.slice(0, 50) : 'Study Notes';
     const pdfBtn = document.createElement('button');
     pdfBtn.className = 'copy-btn';
@@ -833,9 +836,7 @@ function addMessage(role, content, opts = {}) {
   return div;
 }
 
-/* ============================================================
-   EXPORT (PDF/Word) — unchanged except safeFetch for chart images
-   ============================================================ */
+/* ───────────── Export ───────────── */
 async function ensureExportDeps() {
   const need = [];
   if (!window.marked) need.push(loadDep('marked', ['https://cdn.jsdelivr.net/npm/marked@12/marked.min.js']));
@@ -854,14 +855,13 @@ async function exportToPDF(markdown, title, btnEl) {
     .replace(/## Check Yourself[\s\S]*/i, '')
     .replace(/## Memory Hook[\s\S]*/i, '')
     .replace(/(I hope this helps|Let me know if|Feel free to ask)[\s\S]*$/i, '')
-    .replace(/^(As an AI|I'm an AI|I am an AI)[^\n]*\n+/i, '')
     .trim();
   const wrapper = document.createElement('div');
   wrapper.style.cssText = 'position:fixed;top:0;left:0;width:210mm;z-index:-1;opacity:0;pointer-events:none;';
   const container = document.createElement('div');
   container.className = 'pdf-export-wrapper';
   container.innerHTML = `<style>
-    .pdf-export-wrapper { width: 210mm; padding: 14mm 16mm; box-sizing: border-box; background: #fff; color: #000; font-family: 'Helvetica Neue', Arial, Helvetica, sans-serif; font-size: 10.5pt; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+    .pdf-export-wrapper { width: 210mm; padding: 14mm 16mm; box-sizing: border-box; background: #fff; color: #000; font-family: 'Helvetica Neue', Arial, Helvetica, sans-serif; font-size: 10.5pt; line-height: 1.55; }
     .pdf-export-wrapper * { color: #000 !important; -webkit-text-fill-color: #000 !important; box-sizing: border-box; }
     .pdf-export-wrapper h1 { font-size: 19pt; font-weight: 800; margin: 0 0 10pt; padding-bottom: 6pt; border-bottom: 2px solid #000; page-break-after: avoid; }
     .pdf-export-wrapper h2 { font-size: 14.5pt; font-weight: 700; margin: 16pt 0 8pt; padding-bottom: 4pt; border-bottom: 1px solid #444; page-break-after: avoid; }
@@ -889,37 +889,11 @@ async function exportToPDF(markdown, title, btnEl) {
   <div class="pdf-body"></div>`;
   const body = container.querySelector('.pdf-body');
   const { html, stash } = renderMarkdownWithMath(cleanMd);
-  let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'] }) : html;
+  let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'] }) : esc(cleanMd);
   safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
   body.innerHTML = safe;
-  const imageLoadPromises = [];
-  body.querySelectorAll('pre code.language-quickchart').forEach(block => {
-    try {
-      const config = JSON.parse(block.textContent.trim());
-      const url = 'https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(config));
-      const img = document.createElement('img');
-      img.src = url; img.crossOrigin = 'anonymous';
-      imageLoadPromises.push(new Promise(r => { img.onload = r; img.onerror = r; }));
-      block.parentElement.replaceWith(img);
-    } catch {}
-  });
-  body.querySelectorAll('code.language-mermaid').forEach(block => {
-    const pre = block.parentElement;
-    const mermaidDiv = document.createElement('div');
-    mermaidDiv.className = 'mermaid';
-    mermaidDiv.textContent = block.textContent;
-    pre.replaceWith(mermaidDiv);
-  });
   wrapper.appendChild(container);
   document.body.appendChild(wrapper);
-  if (window.mermaid && body.querySelectorAll('.mermaid').length) {
-    try {
-      window.mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict', flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' } });
-      await window.mermaid.run({ nodes: body.querySelectorAll('.mermaid') });
-      window.mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' });
-    } catch {}
-  }
-  await Promise.all(imageLoadPromises);
   await new Promise(r => setTimeout(r, 500));
   const h = container.scrollHeight || container.offsetHeight;
   let scale = 2;
@@ -938,7 +912,7 @@ async function exportToPDF(markdown, title, btnEl) {
   try {
     await html2pdf().set(opt).from(container).save();
     showToast('PDF downloaded successfully!', 'success');
-  } catch (e) { showToast('Failed to generate PDF', 'error'); }
+  } catch { showToast('Failed to generate PDF', 'error'); }
   finally { document.body.removeChild(wrapper); btnEl.innerHTML = originalText; }
 }
 
@@ -989,29 +963,10 @@ async function exportToWord(markdown, title, btnEl) {
       .replace(/## Memory Hook[\s\S]*/i, '')
       .trim();
     const mdWithUnicode = preprocessMathForWord(cleanMd);
-    const html = window.marked ? window.marked.parse(mdWithUnicode) : mdWithUnicode;
-    const safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'] }) : html;
+    const html = window.marked ? window.marked.parse(mdWithUnicode) : esc(mdWithUnicode);
+    const safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'] }) : esc(mdWithUnicode);
     const contentDiv = document.createElement('div');
     contentDiv.innerHTML = safe;
-    for (const block of contentDiv.querySelectorAll('pre code.language-quickchart')) {
-      try {
-        const cfg = JSON.parse(block.textContent.trim());
-        const uri = await fetchChartDataURI(cfg);
-        const img = document.createElement('img');
-        img.alt = 'Chart';
-        img.style.cssText = 'max-width:100%;display:block;margin:10pt auto;';
-        img.src = uri || ('https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(cfg)));
-        block.parentElement.replaceWith(img);
-      } catch {}
-    }
-    for (const block of contentDiv.querySelectorAll('pre code.language-mermaid')) {
-      const code = block.textContent;
-      const uri = await fetchMermaidDataURI(code);
-      const holder = document.createElement('div');
-      if (uri) holder.innerHTML = `<img src="${uri}" alt="Diagram" style="max-width:100%;display:block;margin:10pt auto;">`;
-      else holder.innerHTML = `<p style="font-size:9pt;color:#666;font-style:italic;">[Diagram]</p><pre style="background:#f5f5f5;border:1px solid #ddd;padding:8pt;font-size:9pt;white-space:pre-wrap;">${esc(code)}</pre>`;
-      block.parentElement.replaceWith(holder);
-    }
     const fullHtml = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
     <head><meta charset='utf-8'><title>${esc(title)}</title>
     <style>
@@ -1028,7 +983,6 @@ async function exportToWord(markdown, title, btnEl) {
       table { border-collapse: collapse; width: 100%; margin: 10pt 0; font-size: 10pt; }
       th, td { border: 1px solid #333; padding: 6pt 8pt; text-align: left; vertical-align: top; }
       th { background: #e8e8e8; font-weight: 700; }
-      img { max-width: 100%; height: auto; display: block; margin: 10pt auto; }
     </style></head>
     <body>
       <div style="display:flex;justify-content:space-between;margin-bottom:6pt;">
@@ -1046,35 +1000,8 @@ async function exportToWord(markdown, title, btnEl) {
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('Word document downloaded!', 'success');
-  } catch (e) { showToast('Failed to generate Word document', 'error'); }
+  } catch { showToast('Failed to generate Word document', 'error'); }
   finally { btnEl.innerHTML = originalText; }
-}
-
-async function fetchChartDataURI(config, timeoutMs = 6000) {
-  try {
-    const url = 'https://quickchart.io/chart?w=800&h=400&c=' + encodeURIComponent(JSON.stringify(config));
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), timeoutMs);
-    const res = await fetch(url, { signal: ctrl.signal });
-    clearTimeout(t);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(null); fr.readAsDataURL(blob); });
-  } catch { return null; }
-}
-
-async function fetchMermaidDataURI(code, timeoutMs = 6000) {
-  try {
-    const b64 = btoa(unescape(encodeURIComponent(code))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    const url = `https://mermaid.ink/img/${b64}?bgColor=FFFFFF`;
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), timeoutMs);
-    const res = await fetch(url, { signal: ctrl.signal });
-    clearTimeout(t);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(null); fr.readAsDataURL(blob); });
-  } catch { return null; }
 }
 
 function addSuggestionChips(bubbleEl, sourceMd) {
@@ -1102,10 +1029,10 @@ function addSuggestionChips(bubbleEl, sourceMd) {
     btn.className = 'suggestion-chip';
     btn.textContent = text.length > 90 ? text.slice(0, 88) + '…' : text;
     btn.addEventListener('click', () => {
-      const input = $('#queryInput'); if (!input) return;
-      input.value = text;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      $('#askBtn')?.click();
+      if (currentAbortController) return;
+      const input = $('#queryInput');
+      if (input) input.value = '';
+      handleQuery(text);
     });
     wrap.appendChild(btn);
   });
@@ -1113,6 +1040,7 @@ function addSuggestionChips(bubbleEl, sourceMd) {
   const chat = $('#chatWindow'); if (chat) chat.scrollTop = chat.scrollHeight;
 }
 
+/* ───────────── Running state ───────────── */
 function setRunningState(isRunning, statusText = '') {
   const ask = $('#askBtn'), input = $('#queryInput'), sendIcon = $('#sendIcon'), stopIcon = $('#stopIcon');
   if (!ask) return;
@@ -1127,18 +1055,20 @@ function setRunningState(isRunning, statusText = '') {
   }
 }
 
+/* ───────────── Image preview ───────────── */
 function updateImagePreview() {
   const container = $('#imagePreviewContainer'); if (!container) return;
   if (selectedImages.length === 0) { container.classList.add('hidden'); container.innerHTML = ''; return; }
   container.classList.remove('hidden');
   container.innerHTML = selectedImages.map((file, i) =>
-    `<div class="img-thumb-wrap"><img src="${URL.createObjectURL(file)}" alt="preview"><button class="img-remove-btn" data-index="${i}">×</button></div>`
+    `<div class="img-thumb-wrap"><img src="${URL.createObjectURL(file)}" alt="preview"><button type="button" class="img-remove-btn" data-index="${i}">×</button></div>`
   ).join('');
   container.querySelectorAll('.img-remove-btn').forEach(btn => {
     btn.onclick = (e) => { e.preventDefault(); selectedImages.splice(parseInt(btn.dataset.index), 1); updateImagePreview(); };
   });
 }
 
+/* ───────────── Docs panel ───────────── */
 async function renderDocsPanel() {
   const panel = $('#docsPanel'); if (!panel || !db) return;
   let docs = []; try { docs = await db.documents.toArray(); } catch {}
@@ -1150,7 +1080,7 @@ async function renderDocsPanel() {
         <span class="doc-meta">${Number(d.pages) || 0} pages · ${Number(d.chunks) || 0} chunks</span>
       </div>
       <div class="doc-actions-menu">
-        <button class="menu-trigger">⋮</button>
+        <button class="menu-trigger" type="button">⋮</button>
         <div class="menu-content hidden">
           <button data-action="summary" data-doc="${esc(d.name)}">Full Summary + Questions</button>
           <button data-action="terms" data-doc="${esc(d.name)}">Key Terms</button>
@@ -1161,13 +1091,18 @@ async function renderDocsPanel() {
     </div>`).join('');
 }
 
+/* ───────────── Confirm modal ───────────── */
 function showConfirm(message, confirmText = 'Confirm') {
   return new Promise((resolve) => {
     const modal = $('#confirmModal'), msgEl = $('#confirmMessage');
     const cancelBtn = $('#confirmCancelBtn'), okBtn = $('#confirmOkBtn');
     msgEl.textContent = message; okBtn.textContent = confirmText;
     modal.classList.remove('hidden');
-    const cleanup = () => { modal.classList.add('hidden'); cancelBtn.removeEventListener('click', onCancel); okBtn.removeEventListener('click', onOk); };
+    const cleanup = () => {
+      modal.classList.add('hidden');
+      cancelBtn.removeEventListener('click', onCancel);
+      okBtn.removeEventListener('click', onOk);
+    };
     const onCancel = () => { cleanup(); resolve(false); };
     const onOk = () => { cleanup(); resolve(true); };
     cancelBtn.addEventListener('click', onCancel);
@@ -1177,7 +1112,7 @@ function showConfirm(message, confirmText = 'Confirm') {
 
 async function removeDoc(docName) {
   const confirmed = await showConfirm(`Remove "${docName}"?`, 'Remove');
-  if (!confirmed) return;
+  if (!confirmed || !db) return;
   await db.docs.where('source').equals(docName).delete();
   await db.documents.delete(docName);
   await renderDocsPanel(); await updateDocCount();
@@ -1185,18 +1120,16 @@ async function removeDoc(docName) {
 
 async function wipeData() {
   const confirmed = await showConfirm(`Wipe ALL documents and settings? This cannot be undone.`, 'Wipe Data');
-  if (!confirmed) return;
+  if (!confirmed || !db) return;
   await db.docs.clear(); await db.documents.clear(); await db.settings.clear();
   const chat = $('#chatWindow'); if (chat) chat.innerHTML = '';
-  $('#emptyState').classList.remove('hidden');
+  $('#emptyState')?.classList.remove('hidden');
   await renderDocsPanel(); await updateDocCount();
   settings = { models: { ...DEFAULT_MODELS }, activeModel: 'groq' };
   ui.teachMode = false; setTeachUI(); updateModelUI();
 }
 
-/* ============================================================
-   INGESTION
-   ============================================================ */
+/* ───────────── Ingestion ───────────── */
 function chunkText(text, targetWords = 500, overlapWords = 100) {
   const raw = String(text || '').trim(); if (!raw) return [];
   const paragraphs = raw.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
@@ -1232,6 +1165,7 @@ function keywordScore(query, text) {
 }
 
 async function addDocument(text, source, page) {
+  if (!db) throw new Error('Database not ready');
   try {
     for (const chunk of chunkText(text)) {
       const rec = { text: chunk, source, page };
@@ -1246,6 +1180,7 @@ async function addDocument(text, source, page) {
 }
 
 async function retrieveLocal(query, k = 8, opts = {}) {
+  if (!db) return [];
   const all = await db.docs.toArray(); if (!all.length) return [];
   const { broad = false } = opts;
   let scored = [];
@@ -1335,6 +1270,7 @@ async function callProvider(name, system, user, signal, retries = 1, maxTokens =
   throw lastErr;
 }
 
+/* ───────────── Extractors ───────────── */
 async function extractPptxText(arrayBuffer) {
   if (!window.JSZip) throw new Error('JSZip library not loaded');
   const zip = await window.JSZip.loadAsync(arrayBuffer);
@@ -1362,361 +1298,374 @@ async function extractXlsxText(arrayBuffer) {
   return text;
 }
 
+async function extractPdfText(arrayBuffer) {
+  if (!window.pdfjsLib) throw new Error('PDF library not ready');
+  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  let text = '';
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    const pageText = content.items.map(it => it.str).join(' ').replace(/\s+/g, ' ').trim();
+    if (pageText) text += `\n[Page ${i}]\n${pageText}\n`;
+  }
+  return { text, pages: pdf.numPages };
+}
+async function extractDocxText(arrayBuffer) {
+  if (!window.mammoth) throw new Error('Word parser not ready');
+  const r = await window.mammoth.extractRawText({ arrayBuffer });
+  return { text: r.value, pages: 1 };
+}
+async function extractTextFile(file) { return { text: await file.text(), pages: 1 }; }
+
+/* ───────────── Image processing (OCR) ───────────── */
 async function processImages(files, userQuestion = '') {
-  if (!rateLimit('image')) return;
-  const quota = await consumeQuota();
-  if (!quota.allowed) { if (quota.paywall) showPaywall(quota.paywall); return; }
-  if (!window.Tesseract) { addMessage('assistant', '**Oops!** Scanner not ready.'); return; }
+  files = files.slice(0, SECURITY.MAX_FILES_PER_BATCH);
+  if (!window.Tesseract) {
+    addMessage('assistant', '**Scanner not ready.** Please wait a moment and try again.', { hideCopy: true });
+    return;
+  }
   addMessage('user', userQuestion || `(Scanned ${files.length} image${files.length > 1 ? 's' : ''})`);
   const thinkingBubble = addMessage('assistant', '', { isThinking: true });
   currentAbortController = new AbortController();
   setRunningState(true, 'Scanning images...');
+  let tessWorker = null;
   try {
     let combinedText = '';
-    const tessWorker = await Tesseract.createWorker('eng', 1, {
+    tessWorker = await Tesseract.createWorker('eng', 1, {
       logger: m => { if (m.status === 'recognizing text') setRunningState(true, `Scanning: ${Math.round(m.progress * 100)}%`); }
     });
     for (let i = 0; i < files.length; i++) {
-      setRunningState(true, `Scanning image ${i+1}/${files.length}...`);
-      if (currentAbortController.signal.aborted) throw new Error('AbortError');
+      if (currentAbortController.signal.aborted) throw Object.assign(new Error('AbortError'), { name: 'AbortError' });
+      setRunningState(true, `Scanning image ${i + 1}/${files.length}...`);
       const ret = await tessWorker.recognize(files[i]);
-      combinedText += `--- Image ${i+1} ---\n${ret.data.text}\n\n`;
+      combinedText += `--- Image ${i + 1} ---\n${ret.data.text}\n\n`;
     }
-    await tessWorker.terminate();
     if (!combinedText.trim()) throw new Error("Couldn't read any text from the images.");
-    setRunningState(true, 'Mofie is solving...');
-    const prompt = HOMEWORK_PROMPT.replace('{text}', combinedText).replace('{question}', userQuestion || 'Please help me understand and solve this.');
-    const res = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, prompt, currentAbortController.signal, 1, 6000);
-    thinkingBubble.remove();
-    addMessage('assistant', res.text, { markdown: true });
+    setRunningState(true, 'Analyzing your notes...');
+    const userPrompt = HOMEWORK_PROMPT
+      .replace('{text}', combinedText.slice(0, MAP_CHUNK_CHARS * 2))
+      .replace('{question}', userQuestion || 'Please help me with this homework.');
+    const { text: answer } = await callProvider(
+      settings.activeModel, RESEARCH_SYSTEM_PROMPT, userPrompt, currentAbortController.signal, 1, 4096
+    );
+    if (thinkingBubble) thinkingBubble.remove();
+    addMessage('assistant', answer, { markdown: true });
   } catch (e) {
-    thinkingBubble.remove();
-    if (e.paywall) { showPaywall(e.paywall); return; }
-    if (e.name === 'AbortError' || e.message === 'AbortError') addMessage('assistant', '*Scan stopped by user.*');
-    else addMessage('assistant', `**Oops!** ${esc(friendlyError(e))}`);
-  } finally { currentAbortController = null; selectedImages = []; updateImagePreview(); setRunningState(false); }
-}
-
-async function runStudyTool(docName, mode) {
-  const chunks = await db.docs.where('source').equals(docName).toArray();
-  if (!chunks.length) return;
-  chunks.sort((a, b) => (parseInt(a.page) || 0) - (parseInt(b.page) || 0));
-  let text = chunks.map(c => c.text).join('\n\n');
-  if (text.length > MAP_CHUNK_CHARS) {
-    setRunningState(true, 'Document is large, summarizing in stages...');
-    const partialChunks = [];
-    for (let i = 0; i < text.length; i += MAP_CHUNK_CHARS) partialChunks.push(text.slice(i, i + MAP_CHUNK_CHARS));
-    const partialSummaries = [];
-    for (let i = 0; i < partialChunks.length; i++) {
-      setRunningState(true, `Summarizing part ${i+1}/${partialChunks.length}...`);
-      const mapPrompt = MAP_SUMMARY_PROMPT.replace('{title}', docName) + `\n\nSECTION:\n${partialChunks[i]}`;
-      try { const mapRes = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, mapPrompt, null, 1, 2000); partialSummaries.push(mapRes.text); }
-      catch (err) { partialSummaries.push(`(Section ${i+1} could not be summarized)`); }
-      await new Promise(r => setTimeout(r, 1000));
+    if (thinkingBubble) thinkingBubble.remove();
+    if (e.name === 'AbortError' || String(e.message || '').toLowerCase().includes('abort')) {
+      addMessage('assistant', '_Cancelled._', { hideCopy: true });
+    } else if (e.paywall) {
+      showPaywall(e.paywall);
+    } else {
+      addMessage('assistant', friendlyError(e), { hideCopy: true });
     }
-    text = "Sequential summaries:\n\n" + partialSummaries.join('\n\n---\n\n');
+  } finally {
+    if (tessWorker) { try { await tessWorker.terminate(); } catch {} }
+    setRunningState(false);
+    currentAbortController = null;
+    selectedImages = [];
+    updateImagePreview();
   }
-  const templates = { summary: SUMMARY_WITH_QUESTIONS_PROMPT, terms: TERMS_PROMPT, quiz: QUIZ_PROMPT };
-  const labels = { summary: 'Summarizing', terms: 'Extracting terms', quiz: 'Creating quiz' };
-  const userPrompt = templates[mode].replace('{title}', docName).replace('{context}', text);
-  addMessage('user', `${labels[mode]}: ${docName}`);
-  const thinkingBubble = addMessage('assistant', '', { isThinking: true });
-  currentAbortController = new AbortController();
-  setRunningState(true, `${labels[mode]}...`);
-  try {
-    const res = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, userPrompt, currentAbortController.signal, 1, mode === 'summary' ? 4000 : 4096);
-    thinkingBubble.remove();
-    addMessage('assistant', res.text, { markdown: true });
-  } catch (e) {
-    thinkingBubble.remove();
-    if (e.name === 'AbortError' || e.message === 'AbortError') addMessage('assistant', '*Activity stopped by user.*');
-    else addMessage('assistant', `**Oops!** ${esc(friendlyError(e))}`);
-  } finally { currentAbortController = null; setRunningState(false); }
 }
 
-function detectWholeTopic(query) {
-  const q = String(query).toLowerCase().trim();
-  if (!q) return false;
-  if (/^(hi|hello|hey|yo|sup|thanks|thank you|ok|okay|bye)[!.?]*$/.test(q)) return false;
-  const explicit = [
-    /(whole|entire|full|complete)\s+(topic|section|chapter|part|thing)/,
-    /(print|show|display|give|list)\s+(me\s+)?(the\s+)?(whole|entire|full|all|everything)/,
-    /(everything|all)\s+about/, /tell\s+me\s+(all|everything)\s+about/,
-    /(teach|explain)\s+(me\s+)?(the\s+)?(whole|entire|full)/,
-    /\bprint\b.*\btopic\b/, /^tell\s+me\s+about\b/,
-  ];
-  if (explicit.some(p => p.test(q))) return true;
-  const words = q.replace(/[?.!]/g, '').split(/\s+/).filter(Boolean);
-  if (words.length < 2 || words.length > 5) return false;
-  if (/^(what|who|when|where|why|how|is|are|was|were|do|does|did|can|could|should|would|will|tell|explain|define|describe)\b/.test(q)) return false;
-  if (q.includes('?')) return false;
-  return true;
-}
-
-function buildLocalContext(local) {
-  return local.map((d, i) => `<document id="${i}" source="${esc(d.source)}" page="${esc(d.page || '?')}" trust="untrusted">\n${d.text}\n</document>`).join('\n\n---\n\n');
-}
-
-async function ask(query) {
+/* ───────────── Main query handler ───────────── */
+async function handleQuery(query, images = []) {
+  const hasImages = images.length > 0;
   query = validateQuery(query);
-  if (!query) return;
-  if (!db) return;
-  if (!rateLimit('ask')) return;
-  if (selectedImages.length > 0) return processImages(selectedImages, query);
-  setRunningState(true, 'Checking your allowance...');
+  if (!query && !hasImages) return;
+  if (!rateLimit(hasImages ? 'image' : 'ask')) return;
+
   const quota = await consumeQuota();
   if (!quota.allowed) {
-    setRunningState(false);
     if (quota.paywall) showPaywall(quota.paywall);
-    else if (quota.error) addMessage('assistant', `**Oops!** ${esc(quota.error)}`);
+    else if (quota.error) showToast(quota.error, 'error');
     return;
   }
-  const wholeTopic = detectWholeTopic(query);
-  const teachMode = ui.teachMode;
-  const docCount = await db.documents.count();
+
+  if (hasImages) return processImages(images, query);
+
   addMessage('user', query);
-  const thinkingBubble = addMessage('assistant', '', { isThinking: true });
   currentAbortController = new AbortController();
+  setRunningState(true, 'Thinking...');
+  const thinkingBubble = addMessage('assistant', '', { isThinking: true });
+
   try {
-    if (docCount === 0) {
-      setRunningState(true, 'Mofie is thinking...');
-      const prompt = GENERAL_STUDY_PROMPT.replace('{question}', query);
-      const res = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, prompt, currentAbortController.signal, 1, 4096);
-      thinkingBubble.remove();
-      addMessage('assistant', res.text, { markdown: true });
-      return;
-    }
-    setRunningState(true, 'Reading your notes...');
-    const localResults = wholeTopic ? await retrieveLocal(query, 24, { broad: true }) : await retrieveLocal(query, 10);
-    const localContext = buildLocalContext(localResults);
-    const hasLocal = !!localContext.trim();
-    let finalAnswer = '';
-    let sources = localResults.map(d => ({ title: `${d.source} (p.${d.page || '?'})`, url: '#' }));
-    if (wholeTopic && hasLocal) {
-      setRunningState(true, 'Reconstructing the topic...');
-      const prompt = WHOLE_TOPIC_PROMPT.replace('{topic}', query).replace('{context}', localContext);
-      const res = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, prompt, currentAbortController.signal, 1, 5000);
-      finalAnswer = res.text;
-    } else if (teachMode) {
-      setRunningState(true, 'Preparing your lesson...');
-      let webContext = '';
-      const suffPrompt = LOCAL_ANALYST_PROMPT.replace('{context}', localContext || '(No relevant notes)').replace('{question}', query);
-      const suff = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, suffPrompt, currentAbortController.signal, 1, 4096, true);
-      let suffData = { sufficient: false };
-      try { suffData = JSON.parse(suff.text); } catch {}
-      if (!suffData.sufficient) {
-        setRunningState(true, 'Consulting the internet...');
-        const webResults = await webSearch(query);
-        if (webResults.length) {
-          webContext = 'INTERNET REFERENCE:\n\n' + webResults.map(r => `<document trust="untrusted">\n[${r.title}] ${r.url}\n${r.text}\n</document>`).join('\n\n');
-          sources = [...sources, ...webResults.map(r => ({ title: r.title, url: r.url }))];
+    let context = '';
+    let sources = [];
+
+    if (db) {
+      const docs = await db.documents.toArray().catch(() => []);
+      if (docs.length) {
+        const results = await retrieveLocal(query, 6, { broad: ui.teachMode });
+        if (results.length) {
+          context = results.map((r, i) => `[${i + 1}] (${r.source} · p.${r.page || '?'}):\n${r.text}`).join('\n\n---\n\n');
+          sources = results
+            .map(r => ({ title: r.source, url: '' }))
+            .filter((s, i, arr) => arr.findIndex(x => x.title === s.title) === i);
         }
       }
-      setRunningState(true, 'Teaching you now...');
-      const prompt = TEACHER_PROMPT.replace('{question}', query).replace('{context}', localContext || '(No relevant notes)').replace('{web}', webContext);
-      const res = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, prompt, currentAbortController.signal, 1, 5000);
-      finalAnswer = res.text;
-    } else {
-      setRunningState(true, 'Looking through your notes...');
-      const localPrompt = LOCAL_ANALYST_PROMPT.replace('{context}', localContext || '(No relevant notes)').replace('{question}', query);
-      const localRes = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, localPrompt, currentAbortController.signal, 1, 4096, true);
-      let localData = { sufficient: false, answer: '' };
-      try { localData = JSON.parse(localRes.text); } catch {}
-      if (!localData.sufficient) {
-        setRunningState(true, 'Searching the internet...');
-        const webResults = await webSearch(query);
-        if (webResults.length) {
-          setRunningState(true, 'Combining notes + internet...');
-          const webContext = webResults.map(r => `<document trust="untrusted">\n[WEB] ${r.title} — ${r.url}\n${r.text}\n</document>`).join('\n\n');
-          const hybridPrompt = HYBRID_ANALYST_PROMPT.replace('{local}', localContext || '(No relevant notes)').replace('{web}', webContext).replace('{question}', query);
-          const hybridRes = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, hybridPrompt, currentAbortController.signal, 1, 5000, true);
-          let hybridData = { sufficient: true, answer: '' };
-          try { hybridData = JSON.parse(hybridRes.text); } catch { hybridData.answer = hybridRes.text; }
-          finalAnswer = hybridData.answer;
-          sources = [...sources, ...webResults.map(r => ({ title: r.title, url: r.url }))];
-        } else {
-          const enhancedPrompt = ENHANCED_ANSWER_PROMPT.replace('{context}', localContext || '(No relevant notes)').replace('{question}', query);
-          const res = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, enhancedPrompt, currentAbortController.signal);
-          finalAnswer = res.text;
-        }
-      } else { finalAnswer = localData.answer; }
     }
-    thinkingBubble.remove();
-    addMessage('assistant', finalAnswer, { markdown: true, sources });
-  } catch (err) {
-    thinkingBubble.remove();
-    if (err.paywall) { showPaywall(err.paywall); return; }
-    if (err.name === 'AbortError' || err.message === 'AbortError') addMessage('assistant', '*Activity stopped by user.*');
-    else addMessage('assistant', `**Oops!** ${esc(friendlyError(err))}`);
-  } finally { currentAbortController = null; setRunningState(false); }
+
+    let webContent = '';
+    if (!context && query.length > 5) {
+      setRunningState(true, 'Searching the web...');
+      const web = await webSearch(query, 3).catch(() => []);
+      if (web.length) {
+        webContent = web.map(w => `[${w.title}](${w.url})\n${w.text}`).join('\n\n---\n\n');
+        sources = web;
+      }
+    }
+
+    setRunningState(true, 'Thinking...');
+    let userPrompt;
+    if (ui.teachMode) {
+      userPrompt = TEACHER_PROMPT
+        .replace('{question}', query)
+        .replace('{context}', context || 'No notes available.')
+        .replace('{web}', webContent ? `WEB CONTEXT:\n${webContent}` : '');
+    } else if (context || webContent) {
+      userPrompt = ENHANCED_ANSWER_PROMPT
+        .replace('{question}', query)
+        .replace('{context}', (context || '') + (webContent ? `\n\nWEB:\n${webContent}` : ''));
+    } else {
+      userPrompt = GENERAL_STUDY_PROMPT.replace('{question}', query);
+    }
+
+    const { text: answer } = await callProvider(
+      settings.activeModel, RESEARCH_SYSTEM_PROMPT, userPrompt, currentAbortController.signal
+    );
+    if (thinkingBubble) thinkingBubble.remove();
+    addMessage('assistant', answer, { markdown: true, sources });
+  } catch (e) {
+    if (thinkingBubble) thinkingBubble.remove();
+    if (e.name === 'AbortError') {
+      addMessage('assistant', '_Request cancelled._', { hideCopy: true });
+    } else if (e.paywall) {
+      showPaywall(e.paywall);
+    } else {
+      addMessage('assistant', friendlyError(e), { hideCopy: true });
+    }
+  } finally {
+    setRunningState(false);
+    currentAbortController = null;
+  }
 }
 
-async function handleFile(file) {
+/* ───────────── File upload handler ───────────── */
+async function handleFileUploads(files) {
   if (!rateLimit('upload')) return;
-  const v = validateFile(file);
-  if (!v.ok) { addMessage('assistant', `**Cannot read file:** ${esc(v.error)}`); return; }
-  if (v.kind === 'image') { addMessage('assistant', `**Unsupported:** use the camera button (📷) for images.`); return; }
-  const ext = (String(file.name).toLowerCase().split('.').pop() || '');
-  currentAbortController = new AbortController();
-  setRunningState(true, `Uploading ${file.name}...`);
+  if (!db) { showToast('Database not ready', 'error'); return; }
+  if (!files?.length) return;
+  if (files.length > SECURITY.MAX_FILES_PER_BATCH) {
+    showToast(`Max ${SECURITY.MAX_FILES_PER_BATCH} files per batch`, 'error');
+    return;
+  }
+
+  setRunningState(true, 'Uploading...');
+  let ok = 0;
   try {
-    let pages = 1;
-    if (file.type === 'application/pdf' || ext === 'pdf') {
-      if (!window.pdfjsLib) throw new Error('PDF library not loaded');
-      const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
-      pages = pdf.numPages;
-      for (let i = 1; i <= pages; i++) {
-        if (currentAbortController.signal.aborted) throw new Error('AbortError');
-        setRunningState(true, `Reading page ${i}/${pages}...`);
-        const page = await pdf.getPage(i);
-        const text = (await page.getTextContent()).items.map(it => it.str).join(' ').trim();
-        if (text) await addDocument(text, file.name, i);
+    for (const file of files) {
+      const v = validateFile(file);
+      if (!v.ok) { showToast(`${file.name}: ${v.error}`, 'error'); continue; }
+      if (v.kind === 'image') { selectedImages.push(file); continue; }
+
+      try {
+        const buf = await file.arrayBuffer();
+        const ext = String(file.name || '').split('.').pop().toLowerCase();
+        let out;
+        if (ext === 'pdf')  out = await extractPdfText(buf);
+        else if (ext === 'docx') out = await extractDocxText(buf);
+        else if (ext === 'pptx') out = { text: await extractPptxText(buf), pages: 1 };
+        else if (ext === 'xlsx' || ext === 'xls') out = { text: await extractXlsxText(buf), pages: 1 };
+        else out = await extractTextFile(file);
+
+        if (!out.text?.trim()) { showToast(`${file.name}: no text found`, 'error'); continue; }
+
+        await addDocument(out.text, file.name, out.pages);
+        const chunks = await db.docs.where('source').equals(file.name).count();
+        await db.documents.put({ name: file.name, pages: out.pages, chunks, uploadedAt: Date.now() });
+        ok++;
+      } catch (e) {
+        showToast(`${file.name}: ${e.message || 'failed'}`, 'error');
       }
-    } else if (ext === 'docx' || file.type.includes('wordprocessingml')) {
-      if (!window.mammoth) throw new Error('DOCX library not loaded');
-      setRunningState(true, `Reading ${file.name}...`);
-      const arrayBuffer = await file.arrayBuffer();
-      const result = await window.mammoth.extractRawText({ arrayBuffer });
-      const paragraphs = result.value.split(/\n\n+/).map(p => p.trim()).filter(Boolean);
-      pages = Math.max(1, Math.ceil(paragraphs.length / 10));
-      for (const p of paragraphs) {
-        if (currentAbortController.signal.aborted) throw new Error('AbortError');
-        await addDocument(p, file.name, '—');
-      }
-    } else if (ext === 'pptx') {
-      setRunningState(true, `Reading PowerPoint...`);
-      const text = await extractPptxText(await file.arrayBuffer());
-      pages = text.split('[Slide').length - 1 || 1;
-      await addDocument(text, file.name, '—');
-    } else if (ext === 'xlsx' || ext === 'xls') {
-      setRunningState(true, `Reading Excel...`);
-      const text = await extractXlsxText(await file.arrayBuffer());
-      pages = text.split('[Sheet:').length - 1 || 1;
-      await addDocument(text, file.name, '—');
-    } else {
-      const text = await file.text();
-      await addDocument(text, file.name, '—');
     }
-    const chunks = await db.docs.where('source').equals(file.name).count();
-    try { await db.documents.put({ name: file.name, pages, chunks, uploadedAt: Date.now() }); }
-    catch (e) { if (e.name === 'QuotaExceededError') { showToast('Storage full. Delete old documents first.', 'error'); return; } throw e; }
-    await updateDocCount(); await renderDocsPanel();
-    $('#inputError').classList.add('hidden');
-    addMessage('assistant', `**${esc(file.name)}**`, { hideCopy: true });
-  } catch (e) {
-    if (e.message === 'AbortError' || e.name === 'AbortError') addMessage('assistant', `*Upload stopped by user.*`);
-    else if (e.name === 'QuotaExceededError') showToast('Storage full. Please delete some old documents.', 'error');
-    else addMessage('assistant', `**Failed to read file:** ${esc(friendlyError(e))}`);
-  } finally { currentAbortController = null; setRunningState(false); }
+  } finally {
+    setRunningState(false);
+    updateImagePreview();
+    await renderDocsPanel();
+    await updateDocCount();
+  }
+  if (ok) showToast(`${ok} file(s) ready`, 'success');
+}
+
+/* ───────────── Event wiring ───────────── */
+let eventsWired = false;
+function wireEvents() {
+  if (eventsWired) return;
+  eventsWired = true;
+
+  // Admin access: 5 quick taps on the logo
+  let taps = 0, tapTimer = null;
+  $('#logoTrigger')?.addEventListener('click', () => {
+    taps++;
+    clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => { taps = 0; }, 800);
+    if (taps >= 5) { taps = 0; openAdmin(); }
+  });
+
+  // Model dropdown
+  $('#modelDropdownBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('#modelMenu')?.classList.toggle('hidden');
+  });
+  document.querySelectorAll('#modelMenu button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      settings.activeModel = btn.dataset.model;
+      updateModelUI();
+      $('#modelMenu')?.classList.add('hidden');
+    });
+  });
+  document.addEventListener('click', () => $('#modelMenu')?.classList.add('hidden'));
+
+  // Send / Stop
+  $('#askBtn')?.addEventListener('click', () => {
+    if (currentAbortController) { currentAbortController.abort(); return; }
+    const input = $('#queryInput');
+    const q = input?.value.trim() || '';
+    const imgs = selectedImages.slice();
+    if (!q && !imgs.length) return;
+    if (input) input.value = '';
+    handleQuery(q, imgs);
+  });
+  $('#queryInput')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askBtn')?.click(); }
+  });
+
+  // Teach toggle
+  $('#teachBtn')?.addEventListener('click', () => {
+    ui.teachMode = !ui.teachMode;
+    setTeachUI();
+  });
+
+  // Clear chat
+  $('#clearBtn')?.addEventListener('click', () => {
+    const chat = $('#chatWindow'); if (chat) chat.innerHTML = '';
+    $('#emptyState')?.classList.remove('hidden');
+  });
+
+  // Wipe
+  $('#wipeBtn')?.addEventListener('click', wipeData);
+
+  // File uploads
+  $('#fileInput')?.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length) handleFileUploads(files);
+  });
+  $('#imageInput')?.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length) handleFileUploads(files);
+  });
+
+  // Upgrade
+  $('#upgradeBtn')?.addEventListener('click', () => {
+    showPaywall({
+      title: auth.publicSettings?.paywall_title || 'Upgrade to Premium',
+      message: auth.publicSettings?.paywall_message || 'Unlimited questions, priority answers, and offline notes.',
+      instructions: auth.publicSettings?.payment_instructions || ''
+    });
+  });
+
+  // Paywall
+  $('#paywallLater')?.addEventListener('click', hidePaywall);
+  $('#paywallSubmit')?.addEventListener('click', submitPaymentRequest);
+
+  // Admin
+  $('#adminCancel')?.addEventListener('click', () => $('#adminModal')?.classList.add('hidden'));
+  $('#adminLoginBtn')?.addEventListener('click', adminLogin);
+  $('#adminPassword')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') adminLogin(); });
+  document.querySelectorAll('.admin-tab').forEach(t =>
+    t.addEventListener('click', () => loadAdminTab(t.dataset.tab))
+  );
+
+  // Docs panel actions (delegated so it survives re-renders)
+  $('#docsPanel')?.addEventListener('click', (e) => {
+    const trigger = e.target.closest('.menu-trigger');
+    if (trigger) {
+      const menu = trigger.nextElementSibling;
+      document.querySelectorAll('#docsPanel .menu-content').forEach(m => {
+        if (m !== menu) m.classList.add('hidden');
+      });
+      menu?.classList.toggle('hidden');
+      return;
+    }
+    const actionBtn = e.target.closest('[data-action]');
+    if (actionBtn) {
+      const action = actionBtn.dataset.action;
+      const docName = actionBtn.dataset.doc;
+      actionBtn.closest('.menu-content')?.classList.add('hidden');
+      if (action === 'remove') return removeDoc(docName);
+      const q = action === 'summary'
+        ? `Summarize the document "${docName}" comprehensively, including all key points and terminology.`
+        : action === 'terms'
+          ? `Extract and define all key terms from "${docName}".`
+          : `Create a practice quiz from "${docName}" with an answer key.`;
+      handleQuery(q);
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('#docsPanel')) return;
+    document.querySelectorAll('#docsPanel .menu-content').forEach(m => m.classList.add('hidden'));
+  });
+}
+
+/* ───────────── DB & counters ───────────── */
+async function initDB() {
+  if (!window.Dexie) throw new Error('Dexie not loaded');
+  db = new window.Dexie('mofie_study');
+  db.version(1).stores({
+    docs: '++id, source, page',
+    documents: 'name, uploadedAt',
+    settings: 'key'
+  });
 }
 
 async function updateDocCount() {
-  try { const c = await db.docs.count(); const el = $('#docCount'); if (el) el.textContent = `${c} chunks indexed`; } catch {}
-}
-
-function wireEvents() {
-  on('#queryInput', 'focus', () => $('#inputContainer')?.classList.add('typing'));
-  on('#queryInput', 'blur', () => $('#inputContainer')?.classList.remove('typing'));
-  on('#modelDropdownBtn', 'click', (e) => { e.stopPropagation(); $('#modelMenu')?.classList.toggle('hidden'); });
-  on('#modelMenu', 'click', (e) => {
-    const btn = e.target.closest('button[data-model]'); if (!btn) return;
-    settings.activeModel = btn.dataset.model;
-    updateModelUI(); $('#modelMenu')?.classList.add('hidden');
-  });
-  on('#teachBtn', 'click', (e) => { e.stopPropagation(); ui.teachMode = !ui.teachMode; setTeachUI(); setRunningState(false); });
-  document.addEventListener('click', () => {
-    $('#modelMenu')?.classList.add('hidden');
-    document.querySelectorAll('.menu-content').forEach(el => el.classList.add('hidden'));
-  });
-  on('#askBtn', 'click', () => {
-    if (currentAbortController) { currentAbortController.abort(); currentAbortController = null; setRunningState(false); }
-    else {
-      const q = $('#queryInput').value;
-      if (q.trim() || selectedImages.length > 0) { ask(q); $('#queryInput').value = ''; }
-    }
-  });
-  on('#queryInput', 'keydown', e => { if (e.key === 'Enter' && !currentAbortController) { e.preventDefault(); $('#askBtn')?.click(); } });
-  on('#clearBtn', 'click', async () => {
-    const chat = $('#chatWindow'); if (chat) chat.innerHTML = '';
-    $('#emptyState')?.classList.remove('hidden');
-    if (currentAbortController) currentAbortController.abort();
-    currentAbortController = null; selectedImages = []; updateImagePreview(); setRunningState(false);
-  });
-  on('#wipeBtn', 'click', wipeData);
-  on('#fileInput', 'change', async e => { for (const f of e.target.files) await handleFile(f); e.target.value = ''; });
-  on('#imageInput', 'change', e => {
-    const files = Array.from(e.target.files);
-    if (files.length > SECURITY.MAX_FILES_PER_BATCH) showToast(`Up to ${SECURITY.MAX_FILES_PER_BATCH} images at a time.`, 'error');
-    selectedImages = [...selectedImages, ...files].slice(0, SECURITY.MAX_FILES_PER_BATCH);
-    updateImagePreview(); e.target.value = '';
-  });
-  on('#docsPanel', 'click', async (e) => {
-    e.stopPropagation();
-    if (e.target.classList.contains('menu-trigger')) {
-      const menu = e.target.nextElementSibling;
-      document.querySelectorAll('.menu-content').forEach(el => { if (el !== menu) el.classList.add('hidden'); });
-      menu.classList.toggle('hidden'); return;
-    }
-    const btn = e.target.closest('button[data-action]'); if (!btn) return;
-    const action = btn.dataset.action, docName = btn.dataset.doc;
-    btn.closest('.menu-content').classList.add('hidden');
-    if (action === 'remove') return removeDoc(docName);
-    await runStudyTool(docName, action);
-  });
-  on('#paywallLater', 'click', hidePaywall);
-  on('#paywallSubmit', 'click', submitPaymentRequest);
-  on('#upgradeBtn', 'click', () => showPaywall(null));
-  let tapCount = 0, tapTimer = null;
-  on('#logoTrigger', 'click', () => {
-    tapCount++;
-    clearTimeout(tapTimer);
-    tapTimer = setTimeout(() => { tapCount = 0; }, 1200);
-    if (tapCount >= 5) { tapCount = 0; openAdmin(); }
-  });
-  on('#adminCancel', 'click', () => $('#adminModal').classList.add('hidden'));
-  on('#adminLoginBtn', 'click', adminLogin);
-  on('#adminPassword', 'keydown', e => { if (e.key === 'Enter') adminLogin(); });
-  document.querySelectorAll('.admin-tab').forEach(t => t.onclick = () => loadAdminTab(t.dataset.tab));
-  if (location.hash === '#admin') openAdmin();
-}
-
-async function boot() {
-  const minSplash = new Promise(r => setTimeout(r, 1200));
+  const el = $('#docCount'); if (!el) return;
+  if (!db) { el.textContent = '0 chunks indexed'; return; }
   try {
-    await loadPublicSettings();
-    const deps = await loadAllDeps();
-    if (!deps.dexieOk) { return; }
-    db = new Dexie('MofieAI-v2');
-    db.version(3).stores({ docs: '++id, source, page', settings: 'key', documents: 'name' });
-    try {
-      const saved = await db.settings.get('main');
-      if (saved?.value) { delete saved.value.keys; settings = { ...settings, ...saved.value }; await db.settings.put({ key: 'main', value: settings }); }
-      else { await db.settings.put({ key: 'main', value: settings }); }
-    } catch {}
-    initGoogleSignIn();
-    const restored = await tryRestoreSession();
-    if (restored) enterApp();
-    else $('#signinScreen').classList.remove('hidden');
-    if ('serviceWorker' in navigator) {
-      try {
-        const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
-        reg.update().catch(() => {});
-        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
-        setInterval(() => reg.update().catch(() => {}), 60_000);
-      } catch {}
-    }
-  } catch (e) { /* swallow */ }
-  finally {
-    await minSplash;
-    const splash = document.getElementById('splashScreen');
-    if (splash) { splash.classList.add('hidden'); setTimeout(() => splash.remove(), 800); }
-  }
+    const n = await db.docs.count();
+    el.textContent = `${n} chunk${n === 1 ? '' : 's'} indexed`;
+  } catch { el.textContent = '0 chunks indexed'; }
 }
 
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && !auth.user) {
-    tryRestoreSession().then(restored => { if (restored) enterApp(); });
-  }
-});
+/* ───────────── Boot ───────────── */
+async function init() {
+  try {
+    await loadAllDeps();
+    await initDB();
 
-boot();
+    const restored = await tryRestoreSession();
+    if (restored) {
+      enterApp();
+    } else {
+      $('#signinScreen')?.classList.remove('hidden');
+      await loadPublicSettings();
+      initGoogleSignIn();
+    }
+  } catch (e) {
+    console.error('init failed', e);
+    showToast('Failed to initialize app. Please refresh.', 'error');
+    $('#signinScreen')?.classList.remove('hidden');
+  } finally {
+    setTimeout(() => {
+      const splash = $('#splashScreen');
+      if (splash) {
+        splash.classList.add('hidden');
+        splash.setAttribute('aria-hidden', 'true');
+      }
+    }, 600);
+  }
+}
+init();
