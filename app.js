@@ -864,8 +864,8 @@ function updateModelUI() {
 function setTeachUI() { const btn = $('#teachBtn'); if (btn) btn.classList.toggle('active', ui.teachMode); }
 
 /* ───────────── Rendering ───────────── */
+/* ───────────── Rendering ───────────── */
 function renderQuickCharts(container) {
-  function renderQuickCharts(container) {
   container.querySelectorAll('pre code.language-quickchart').forEach(block => {
     try {
       let raw = block.textContent.trim();
