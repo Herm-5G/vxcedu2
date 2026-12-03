@@ -1380,48 +1380,84 @@ async function webSearch(query, max = 3) {
 async function callProvider(name, system, user, signal, retries = 1, maxTokens = 4096, jsonMode = false) {
   const model = settings.models[name];
   if (!model) throw new Error('Service temporarily unavailable');
+
   const attempt = async () => {
     let url, body;
     if (name === 'gemini') {
       url = `${WORKER_BASE_URL}?provider=gemini&model=${encodeURIComponent(model)}`;
       const genConfig = { temperature: 0.2, maxOutputTokens: maxTokens };
-      if (jsonMode) genConfig.responseMimeType = "application/json";
-      body = JSON.stringify({ contents: [{ role: 'user', parts: [{ text: system + '\n\n' + user }] }], generationConfig: genConfig });
+      if (jsonMode) genConfig.responseMimeType = 'application/json';
+      body = JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: system + '\n\n' + user }] }],
+        generationConfig: genConfig,
+      });
     } else {
       url = `${WORKER_BASE_URL}?provider=groq`;
-      const reqBody = { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.2, max_tokens: maxTokens };
-      if (jsonMode) reqBody.response_format = { type: "json_object" };
+      const reqBody = {
+        model,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        temperature: 0.2, max_tokens: maxTokens,
+      };
+      if (jsonMode) reqBody.response_format = { type: 'json_object' };
       body = JSON.stringify(reqBody);
     }
     const headers = { 'Content-Type': 'application/json' };
     if (auth.token) headers['Authorization'] = `Bearer ${auth.token}`;
     const res = await safeFetch(url, { method: 'POST', headers, body, signal }, 120000);
+
+    // FIX: sync quota from server on every success
+    try {
+      const userHdr = res.headers.get('X-Mofie-User');
+      if (userHdr) {
+        const u = JSON.parse(userHdr);
+        auth.user = u;
+        updateUserUI();
+      }
+    } catch {}
+
     const raw = await res.text();
     let data = {}; try { data = raw ? JSON.parse(raw) : {}; } catch {}
+
     if (!res.ok || data.error) {
-      if (res.status === 402) throw Object.assign(new Error('quota_exceeded'), { paywall: data.paywall });
-      if (res.status === 429) throw new Error('Too many requests. Please slow down.');
-      throw new Error(scrubProviders((typeof data?.error === 'string' && data.error) || data?.error?.message || data?.message || `HTTP ${res.status}`) || 'Request failed');
+      if (res.status === 402) {
+        throw Object.assign(new Error('quota_exceeded'), { paywall: data.paywall, status: 402 });
+      }
+      if (res.status === 429) {
+        throw Object.assign(new Error('Too many requests. Please slow down.'), { status: 429 });
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw Object.assign(new Error('Your session expired. Please sign in again.'), { status: res.status });
+      }
+      const rawMsg = (typeof data?.error === 'string' && data.error) || data?.error?.message || data?.message || `HTTP ${res.status}`;
+      throw Object.assign(
+        new Error(scrubProviders(rawMsg) || 'Request failed'),
+        { status: res.status }
+      );
     }
+
     if (name === 'gemini') {
       const text = (data.candidates?.[0]?.content?.parts || []).map(p => p?.text || '').join('');
-      if (!text) throw new Error('Empty response');
+      if (!text) throw new Error('Empty response from AI');
       return { text, model };
     }
     const text = data.choices?.[0]?.message?.content || '';
-    if (!text) throw new Error('Empty response');
+    if (!text) throw new Error('Empty response from AI');
     return { text, model };
   };
+
   let lastErr;
   for (let i = 0; i <= retries; i++) {
     try { return await attempt(); }
     catch (e) {
       lastErr = e;
       if (e.name === 'AbortError' || e.paywall) throw e;
-      const msg = String(e.message || '');
-      if (/401|403|api.?key|unauthor|not set on worker|invalid provider|400|413|Too many/i.test(msg)) throw e;
-      const transient = /50\d|network|failed to fetch/i.test(msg);
-      if (!transient && i >= 1) throw e;
+      const status = e.status || 0;
+      // Do not retry auth / rate limit / oversized-body errors
+      if (status === 401 || status === 403 || status === 429 || status === 413) throw e;
+      // Retry only on network failure (status 0) or 5xx
+      const transient = status === 0 || status >= 500;
+      if (!transient) throw e;
+      if (i >= retries) throw e;
       await new Promise(r => setTimeout(r, 1000 * (i + 1)));
     }
   }
