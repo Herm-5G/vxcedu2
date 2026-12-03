@@ -867,33 +867,58 @@ function setTeachUI() { const btn = $('#teachBtn'); if (btn) btn.classList.toggl
 function renderQuickCharts(container) {
   container.querySelectorAll('pre code.language-quickchart').forEach(block => {
     try {
-      const config = JSON.parse(block.textContent.trim());
-      const url = 'https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(config));
+      let raw = block.textContent.trim();
+      // Fix trailing commas before } or ] that LLMs occasionally output
+      raw = raw.replace(/,\s*([}\]])/g, '$1');
+      const config = JSON.parse(raw);
+      const url = 'https://quickchart.io' + encodeURIComponent(JSON.stringify(config));
       const img = document.createElement('img');
-      img.src = url; img.alt = 'Chart'; img.className = 'chart-img'; img.loading = 'lazy';
+      img.src = url;
+      img.alt = 'Generated Chart';
+      img.className = 'chart-img';
+      img.loading = 'lazy';
       block.parentElement.replaceWith(img);
-    } catch { /* skip */ }
+    } catch (e) {
+      console.warn('QuickChart parse error:', e);
+    }
   });
 }
+
 
 function renderMarkdownWithMath(md) {
   const stash = [];
   const save = (html) => { stash.push(html); return `%%MATH${stash.length - 1}%%`; };
   const k = window.katex;
   let text = String(md || '');
-  text = text.replace(/!\[([^\]]*)\]\((https?:\/\/quickchart\.io\/chart\?c=[^)\n]*)\)/g, (m, alt, url) => `![${alt}](${url.replace(/ /g, '%20')})`);
+
+  // Strip $ math delimiters inside image alt-text so KaTeX doesn't break <img> tags
+  text = text.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (_m, alt, url) => {
+    const cleanAlt = alt.replace(/\$/g, '');
+    return `![${cleanAlt}](${url.replace(/ /g, '%20')})`;
+  });
+
   const tex = (raw, display) => {
     const clean = raw.trim();
-    if (k) { try { return save(k.renderToString(clean, { displayMode: display, throwOnError: false })); } catch {} }
+    if (k) {
+      try {
+        return save(k.renderToString(clean, { displayMode: display, throwOnError: false }));
+      } catch {}
+    }
     return ` ${latexToUnicode(clean)} `;
   };
+
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_m, t) => tex(t, true));
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_m, t) => tex(t, true));
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_m, t) => tex(t, false));
-  text = text.replace(/\$([^\s$][^$\n]*?[^\s$])\$/g, (m, t) => { if (/^\d+([.,]\d+)?$/.test(t)) return m; return tex(t, false); });
+  text = text.replace(/\$([^\s$][^$\n]*?[^\s$])\$/g, (m, t) => {
+    if (/^\d+([.,]\d+)?$/.test(t)) return m;
+    return tex(t, false);
+  });
+
   const html = window.marked ? window.marked.parse(text) : text;
   return { html, stash };
 }
+
 
 function addMessage(role, content, opts = {}) {
   $('#emptyState')?.classList.add('hidden');
