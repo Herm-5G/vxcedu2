@@ -471,28 +471,45 @@ function openAdmin() {
 async function adminLogin() {
   if (!rateLimit('adminLogin')) return;
   const pw = $('#adminPassword').value;
-  if (!pw || pw.length > 200) return;
+  if (!pw || pw.length > 200) { showToast('Enter your admin password', 'error'); return; }
+
   try {
     const res = await safeFetch(WORKER_BASE_URL + '/api/admin/login', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password: pw }),
     }, 15000);
-    if (!res.ok) throw new Error('Wrong password');
-    const { token } = await res.json();
-    if (!token || typeof token !== 'string') throw new Error('Invalid response');
+
+    // Always try to read JSON — even on failure — to get the real reason
+    let data = {};
+    try { data = await res.json(); } catch { /* non-JSON body */ }
+
+    if (!res.ok) {
+      // DO NOT route this through friendlyError() — that would scrub the message
+      throw new Error(data.error || res.statusText || `HTTP ${res.status}`);
+    }
+
+    const { token } = data;
+    if (!token || typeof token !== 'string') throw new Error('Server did not return a token');
+
     setAdminToken(token);
     $('#adminPassword').value = '';
     $('#adminLoginView').classList.add('hidden');
     $('#adminPanelView').classList.remove('hidden');
     loadAdminTab('users');
-  } catch (e) { showToast(friendlyError(e), 'error'); }
+    showToast('Signed in as admin', 'success');
+  } catch (e) {
+    // Show the RAW message so you see 401 vs 403 vs 429 vs 500
+    showToast(String(e.message || e || 'Login failed'), 'error');
+    console.error('[adminLogin]', e);
+  }
 }
 
 async function adminFetch(path, opts = {}) {
   if (!isAdminAuthed()) {
     clearAdminToken();
     $('#adminModal')?.classList.add('hidden');
-    throw new Error('Admin session expired. Please log in again.');
+    throw new Error('Admin session expired. Please sign in again.');
   }
   const headers = { ...(opts.headers || {}) };
   headers['X-CSRF-Token'] = getCSRFToken();
@@ -502,6 +519,21 @@ async function adminFetch(path, opts = {}) {
   }
   headers['Authorization'] = `Bearer ${adminToken}`;
   return safeFetch(WORKER_BASE_URL + path, { ...opts, headers }, 30000);
+}
+
+// Small shared helper — add near adminFetch
+async function adminReadJson(res, fallbackMsg = 'Request failed') {
+  let data = {};
+  try { data = await res.json(); } catch {}
+  if (res.status === 401) {
+    clearAdminToken();
+    $('#adminModal')?.classList.add('hidden');
+    throw new Error('Admin session expired. Please sign in again.');
+  }
+  if (!res.ok) {
+    throw new Error(data.error || `${fallbackMsg} (HTTP ${res.status})`);
+  }
+  return data;
 }
 
 function loadAdminTab(tab) {
@@ -517,7 +549,8 @@ async function renderAdminUsers() {
   c.innerHTML = '<div class="admin-empty">Loading…</div>';
   try {
     const res = await adminFetch('/api/admin/users');
-    const { users = [] } = await res.json();
+    const data = await adminReadJson(res, 'Failed to load users');
+    const users = Array.isArray(data.users) ? data.users : [];
     if (!users.length) { c.innerHTML = '<div class="admin-empty">No users yet.</div>'; return; }
     c.innerHTML = users.map(u => {
       const premium = !!u.premium;
@@ -544,15 +577,17 @@ async function renderAdminUsers() {
         if (act === 'revoke') confirmMsg = 'Revoke premium for this user?';
         if (confirmMsg && !(await showConfirm(confirmMsg))) return;
         try {
-          if (act === 'grant') await adminFetch('/api/admin/grant', { method: 'POST', body: { user_id: id, hours: 24 } });
-          if (act === 'reset') await adminFetch('/api/admin/reset-trial', { method: 'POST', body: { user_id: id } });
-          if (act === 'revoke') await adminFetch('/api/admin/revoke', { method: 'POST', body: { user_id: id } });
-          if (act === 'delete') await adminFetch('/api/admin/delete', { method: 'POST', body: { user_id: id } });
+          if (act === 'grant')  await adminReadJson(await adminFetch('/api/admin/grant', { method: 'POST', body: { user_id: id, hours: 24 } }));
+          if (act === 'reset')  await adminReadJson(await adminFetch('/api/admin/reset-trial', { method: 'POST', body: { user_id: id } }));
+          if (act === 'revoke') await adminReadJson(await adminFetch('/api/admin/revoke', { method: 'POST', body: { user_id: id } }));
+          if (act === 'delete') await adminReadJson(await adminFetch('/api/admin/delete', { method: 'POST', body: { user_id: id } }));
           renderAdminUsers();
-        } catch (e) { showToast(friendlyError(e), 'error'); }
+        } catch (e) { showToast(String(e.message || e), 'error'); }
       };
     });
-  } catch (e) { c.innerHTML = `<div class="admin-empty">${esc(friendlyError(e))}</div>`; }
+  } catch (e) {
+    c.innerHTML = `<div class="admin-empty">${esc(e.message || 'Failed to load users')}</div>`;
+  }
 }
 
 async function renderAdminPayments() {
@@ -561,7 +596,8 @@ async function renderAdminPayments() {
   c.innerHTML = '<div class="admin-empty">Loading…</div>';
   try {
     const res = await adminFetch('/api/admin/payments');
-    const { payments = [] } = await res.json();
+    const data = await adminReadJson(res, 'Failed to load payments');
+    const payments = Array.isArray(data.payments) ? data.payments : [];
     if (!payments.length) { c.innerHTML = '<div class="admin-empty">No payment requests.</div>'; return; }
     const ALLOWED_STATUS = new Set(['pending','approved','rejected']);
     c.innerHTML = payments.map(p => {
@@ -581,22 +617,24 @@ async function renderAdminPayments() {
       </div>`;
     }).join('');
     c.querySelectorAll('button[data-approve]').forEach(b => b.onclick = async () => {
-      await adminFetch('/api/admin/payment/approve', { method: 'POST', body: { payment_id: parseInt(b.dataset.approve, 10) } });
-      renderAdminPayments();
+      try { await adminReadJson(await adminFetch('/api/admin/payment/approve', { method: 'POST', body: { payment_id: parseInt(b.dataset.approve, 10) } })); renderAdminPayments(); }
+      catch (e) { showToast(String(e.message || e), 'error'); }
     });
     c.querySelectorAll('button[data-reject]').forEach(b => b.onclick = async () => {
-      await adminFetch('/api/admin/payment/reject', { method: 'POST', body: { payment_id: parseInt(b.dataset.reject, 10) } });
-      renderAdminPayments();
+      try { await adminReadJson(await adminFetch('/api/admin/payment/reject', { method: 'POST', body: { payment_id: parseInt(b.dataset.reject, 10) } })); renderAdminPayments(); }
+      catch (e) { showToast(String(e.message || e), 'error'); }
     });
     c.querySelectorAll('button[data-delete-payment]').forEach(b => b.onclick = async () => {
       if (!(await showConfirm('Permanently delete this payment record?', 'Delete'))) return;
       try {
-        await adminFetch('/api/admin/payment/delete', { method: 'POST', body: { payment_id: parseInt(b.dataset.deletePayment, 10) } });
+        await adminReadJson(await adminFetch('/api/admin/payment/delete', { method: 'POST', body: { payment_id: parseInt(b.dataset.deletePayment, 10) } }));
         renderAdminPayments();
         showToast('Payment record deleted', 'success');
-      } catch (e) { showToast(friendlyError(e), 'error'); }
+      } catch (e) { showToast(String(e.message || e), 'error'); }
     });
-  } catch (e) { c.innerHTML = `<div class="admin-empty">${esc(friendlyError(e))}</div>`; }
+  } catch (e) {
+    c.innerHTML = `<div class="admin-empty">${esc(e.message || 'Failed to load payments')}</div>`;
+  }
 }
 
 async function renderAdminSettings() {
@@ -605,7 +643,8 @@ async function renderAdminSettings() {
   c.innerHTML = '<div class="admin-empty">Loading…</div>';
   try {
     const res = await adminFetch('/api/admin/settings');
-    const { settings: s = {} } = await res.json();
+    const data = await adminReadJson(res, 'Failed to load settings');
+    const s = data.settings || {};
     c.innerHTML = `<form class="admin-settings-form" id="adminSettingsForm">
       <label>Free trial limit (messages) <input name="trial_limit" value="${esc(String(Number(s.trial_limit) || 5))}" /></label>
       <label>Premium duration (hours) <input name="premium_hours" value="${esc(String(Number(s.premium_hours) || 24))}" /></label>
@@ -624,12 +663,14 @@ async function renderAdminSettings() {
       const fd = new FormData(e.target);
       const body = Object.fromEntries(fd.entries());
       try {
-        await adminFetch('/api/admin/settings', { method: 'POST', body });
+        await adminReadJson(await adminFetch('/api/admin/settings', { method: 'POST', body }), 'Failed to save settings');
         showToast('Settings saved', 'success');
         await loadPublicSettings();
-      } catch (err) { showToast(friendlyError(err), 'error'); }
+      } catch (err) { showToast(String(err.message || err), 'error'); }
     };
-  } catch (e) { c.innerHTML = `<div class="admin-empty">${esc(friendlyError(e))}</div>`; }
+  } catch (e) {
+    c.innerHTML = `<div class="admin-empty">${esc(e.message || 'Failed to load settings')}</div>`;
+  }
 }
 
 /* ───────────── Dependency loader ───────────── */
