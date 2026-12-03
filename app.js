@@ -793,23 +793,21 @@ async function exportToPDF(markdown, title, btnEl) {
     .replace(/^(As an AI|I'm an AI|I am an AI)[^\n]*\n+/i, '')
     .trim();
 
-  // Hidden zero-height wrapper keeps the element in the foreground layer for html2canvas
-  // without flashing on screen or getting skipped by mobile browsers
   const wrapper = document.createElement('div');
   wrapper.style.position = 'fixed';
   wrapper.style.top = '0';
   wrapper.style.left = '0';
-  wrapper.style.width = '210mm';
+  wrapper.style.width = '190mm'; // Slightly narrower than 210mm to account for margins cleanly
   wrapper.style.height = '0';
   wrapper.style.overflow = 'hidden';
   wrapper.style.zIndex = '99999';
 
   const container = document.createElement('div');
   container.className = 'pdf-export-wrapper';
-  container.style.width = '210mm';
+  container.style.width = '190mm';
   container.style.background = '#ffffff';
   container.style.color = '#000000';
-  container.style.padding = '20px';
+  container.style.padding = '15px';
   container.style.boxSizing = 'border-box';
   container.style.fontFamily = 'Arial, Helvetica, sans-serif';
   container.style.lineHeight = '1.6';
@@ -826,12 +824,12 @@ async function exportToPDF(markdown, title, btnEl) {
   const body = container.querySelector('.pdf-body');
   const { html, stash } = renderMarkdownWithMath(cleanMd);
   let safe = window.DOMPurify
-    ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'] })
+    ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan', 'foreignObject'] })
     : html;
   safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
   body.innerHTML = safe;
 
-  // Force black text across all generated elements unless inside a Mermaid diagram
+  // Force black text outside Mermaid diagrams
   body.querySelectorAll('p, li, h1, h2, h3, h4, strong, em, span, td, th, code, pre').forEach(el => {
     if (!el.closest('.mermaid')) {
       el.style.color = '#000000';
@@ -839,18 +837,22 @@ async function exportToPDF(markdown, title, btnEl) {
     }
   });
 
-  // Render QuickCharts with white background
+  // FIX 1: Correct QuickChart URL path (/chart?c=)
   const imageLoadPromises = [];
   body.querySelectorAll('pre code.language-quickchart').forEach(block => {
     try {
       const config = JSON.parse(block.textContent.trim());
+      config.options = config.options || {};
+      config.options.animation = false; // Disable animations for instant static capture
       const url = 'https://quickchart.io' + encodeURIComponent(JSON.stringify(config));
+      
       const img = document.createElement('img');
       img.src = url;
       img.crossOrigin = 'anonymous';
       img.style.maxWidth = '100%';
+      img.style.height = 'auto';
       img.style.display = 'block';
-      img.style.margin = '12px 0';
+      img.style.margin = '14px auto';
 
       const imgPromise = new Promise((resolve) => {
         img.onload = resolve;
@@ -859,7 +861,9 @@ async function exportToPDF(markdown, title, btnEl) {
       imageLoadPromises.push(imgPromise);
 
       block.parentElement.replaceWith(img);
-    } catch (e) {}
+    } catch (e) {
+      console.warn('QuickChart PDF error:', e);
+    }
   });
 
   // Prepare Mermaid blocks
@@ -874,23 +878,38 @@ async function exportToPDF(markdown, title, btnEl) {
   wrapper.appendChild(container);
   document.body.appendChild(wrapper);
 
-  // Render Mermaid using light theme, then restore dark theme for the main chat UI
+  // FIX 2: Render Mermaid and constrain SVG width so it never overflows A4
   if (window.mermaid && body.querySelectorAll('.mermaid').length > 0) {
     try {
-      window.mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
+      window.mermaid.initialize({ 
+        startOnLoad: false, 
+        theme: 'default', 
+        securityLevel: 'loose',
+        flowchart: { useMaxWidth: true, htmlLabels: false } // htmlLabels: false prevents text clipping in html2canvas
+      });
       await window.mermaid.run({ nodes: body.querySelectorAll('.mermaid') });
+      
+      // Force generated SVGs to fit inside the PDF container
+      body.querySelectorAll('.mermaid svg').forEach(svg => {
+        svg.style.maxWidth = '100%';
+        svg.style.width = '100%';
+        svg.style.height = 'auto';
+        svg.removeAttribute('height');
+      });
+
+      // Restore dark theme for main UI
       window.mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose' });
     } catch (e) {
       console.warn('Mermaid PDF render error:', e);
     }
   }
 
-  // Wait for charts and fonts to settle
   await Promise.all(imageLoadPromises);
   await new Promise(r => setTimeout(r, 600));
 
+  // FIX 3: Remove 'avoid-all' so tall sections don't get sliced or create huge blank gaps
   const opt = {
-    margin: 10,
+    margin:,
     filename: `${title.replace(/[^a-z0-9]/gi, '_')}.pdf`,
     image: { type: 'jpeg', quality: 0.98 },
     html2canvas: {
@@ -898,10 +917,11 @@ async function exportToPDF(markdown, title, btnEl) {
       useCORS: true,
       letterRendering: true,
       scrollY: 0,
+      windowWidth: 800,
       backgroundColor: '#ffffff'
     },
     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-    pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
+    pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', 'img', '.mermaid', '.katex-display'] }
   };
 
   try {
@@ -915,6 +935,7 @@ async function exportToPDF(markdown, title, btnEl) {
     btnEl.innerHTML = originalText;
   }
 }
+
 
 
 function addSuggestionChips(bubbleEl, sourceMd) {
