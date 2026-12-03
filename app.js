@@ -865,15 +865,29 @@ function setTeachUI() { const btn = $('#teachBtn'); if (btn) btn.classList.toggl
 
 /* ───────────── Rendering ───────────── */
 function renderQuickCharts(container) {
+  function renderQuickCharts(container) {
   container.querySelectorAll('pre code.language-quickchart').forEach(block => {
     try {
       let raw = block.textContent.trim();
-      // Fix trailing commas before } or ] that LLMs occasionally output
-      raw = raw.replace(/,\s*([}\]])/g, '$1');
-      const config = JSON.parse(raw);
 
-      // Fixed: Added '/chart?v=4&bkg=white&c=' so the endpoint resolves and supports Chart.js v4 syntax
-      const url = 'https://quickchart.io' + encodeURIComponent(JSON.stringify(config));
+      // Strip accidental outer fences (some models double-wrap)
+      raw = raw.replace(/^```(?:json|quickchart)?\s*/i, '').replace(/```$/, '').trim();
+
+      // Remove trailing commas that LLMs sometimes emit
+      raw = raw.replace(/,\s*([}\]])/g, '$1');
+
+      let config;
+      try {
+        config = JSON.parse(raw);
+      } catch (err) {
+        console.warn('QuickChart JSON parse failed:', err, raw);
+        return; // leave the code block visible so the user sees something
+      }
+
+      // ✅ REQUIRED: /chart?c=  — this was the missing piece
+      const url =
+        'https://quickchart.io/chart?w=800&h=400&bkg=white&c=' +
+        encodeURIComponent(JSON.stringify(config));
 
       const img = document.createElement('img');
       img.src = url;
@@ -882,10 +896,15 @@ function renderQuickCharts(container) {
       img.loading = 'lazy';
       img.onerror = () => {
         console.warn('QuickChart failed to load:', url);
+        // Fail gracefully — show the config rather than a broken image icon
+        const pre = document.createElement('pre');
+        pre.textContent = raw;
+        img.replaceWith(pre);
       };
+
       block.parentElement.replaceWith(img);
     } catch (e) {
-      console.warn('QuickChart parse error:', e);
+      console.warn('QuickChart render error:', e);
     }
   });
 }
