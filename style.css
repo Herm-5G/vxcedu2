@@ -392,47 +392,28 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; position: 
   overflow-x: auto;
   padding: 8px 0;
 }
-/* ===== Beautiful Tables (Chat) ===== */
-.message.assistant table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 20px 0;
-  font-size: 0.92em;
-  line-height: 1.5;
-  overflow-x: auto;
-  display: block;
-  white-space: normal;
-}
-.message.assistant th, 
-.message.assistant td {
-  border: 1px solid var(--border);
-  padding: 10px 14px;
-  text-align: left;
-  vertical-align: top;
-}
-.message.assistant th {
-  background: var(--surface-light);
-  font-weight: 600;
-  color: var(--accent);
-}
-.message.assistant tr:nth-child(even) {
-  background: rgba(255, 255, 255, 0.02);
-}
-
-/* ===== Beautiful Tables (PDF) ===== */
+/* ===== Beautiful Tables & Visuals (PDF) ===== */
 .pdf-export-wrapper table {
   width: 100%;
+  max-width: 100%;
+  table-layout: fixed; /* Forces columns to stay within A4 width */
   border-collapse: collapse;
-  margin: 20px 0;
-  font-size: 10.5pt;
-  page-break-inside: avoid;
+  margin: 16px 0;
+  font-size: 9.5pt;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
 }
 .pdf-export-wrapper th, 
 .pdf-export-wrapper td {
   border: 1px solid #000;
-  padding: 10px 14px;
+  padding: 8px 10px;
   text-align: left;
   vertical-align: top;
+  word-break: break-word;
+}
+.pdf-export-wrapper tr {
+  page-break-inside: avoid;
+  break-inside: avoid;
 }
 .pdf-export-wrapper th {
   background: #eaeaea !important;
@@ -443,11 +424,24 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; position: 
   background: #f9f9f9 !important;
 }
 
-/* ===== PDF Math Spacing ===== */
-.pdf-export-wrapper .katex-display {
-  margin: 20px 0 !important;
+/* ===== PDF Visuals & Math Spacing ===== */
+.pdf-export-wrapper .mermaid,
+.pdf-export-wrapper img {
+  max-width: 100% !important;
+  height: auto !important;
+  display: block;
+  margin: 14px auto;
   page-break-inside: avoid;
+  break-inside: avoid;
+}
+.pdf-export-wrapper .katex-display {
+  margin: 16px 0 !important;
+  max-width: 100%;
+  overflow-x: hidden;
+  page-break-inside: avoid;
+  break-inside: avoid;
 }
 .pdf-export-wrapper .katex {
   color: #000 !important;
+  font-size: 1em !important;
 }
