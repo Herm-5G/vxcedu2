@@ -406,28 +406,28 @@ async function tryRestoreSession() {
 async function consumeQuota() {
   try {
     const res = await apiFetch('/api/usage/consume', { method: 'POST' });
-    const data = await res.json();
-    
-    if (res.status === 402) return { allowed: false, paywall: data.paywall, user: data.user };
-    if (!res.ok) return { allowed: false, error: data.error || 'quota check failed' };
-    
-    // 1. If backend sends the updated user object, use it
-    if (data.user) { 
-      auth.user = data.user; 
-    } 
-    // 2. Fallback: If backend didn't send user data, manually decrement locally
-    else if (auth.user && !auth.user.premium && !auth.user.is_admin && auth.user.trial_remaining > 0) {
-      auth.user.trial_remaining -= 1;
+    let data = {};
+    try { data = await res.json(); } catch {}
+
+    if (res.status === 402) {
+      if (data.user) { auth.user = data.user; updateUserUI(); }
+      return { allowed: false, paywall: data.paywall, user: data.user };
     }
-    
-    // 3. Always refresh the UI so the badge updates instantly
-    updateUserUI();
-    
+    if (res.status === 401 || res.status === 403) {
+      saveAuth(null, null);
+      showToast('Your session expired. Please sign in again.', 'error');
+      setTimeout(() => location.reload(), 1500);
+      return { allowed: false, error: 'session expired' };
+    }
+    if (!res.ok) {
+      return { allowed: false, error: data.error || `Quota check failed (HTTP ${res.status})` };
+    }
+    if (data.user) { auth.user = data.user; updateUserUI(); }
     return { allowed: true };
-  } catch (e) { 
-    return { allowed: false, error: friendlyError(e) }; 
+  } catch (e) {
+    return { allowed: false, error: friendlyError(e) };
   }
-}
+            }
 
 function showPaywall(paywallData) {
   const data = paywallData || {}; const ps = auth.publicSettings || {};
