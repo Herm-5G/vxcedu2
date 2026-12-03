@@ -680,3 +680,60 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; position: 
   0%, 66% { transform: translate(26px, 12px); }
   100%    { transform: translate(-18px, -14px); }
 }
+/* ===== Custom toast (matches app popups) ===== */
+.custom-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 90px;
+  transform: translate(-50%, 16px);
+  background: var(--surface-light);
+  color: var(--text);
+  border: 1px solid var(--border);
+  padding: 12px 18px;
+  border-radius: 14px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  font-family: var(--font);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+  z-index: 10000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  max-width: 90vw;
+  text-align: center;
+  line-height: 1.4;
+}
+.custom-toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+.custom-toast.success {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: linear-gradient(180deg, rgba(0, 196, 140, 0.12), var(--surface-light));
+}
+.custom-toast.error {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: linear-gradient(180deg, rgba(255, 85, 85, 0.10), var(--surface-light));
+}
+/* ===== Quota badge next to Logout ===== */
+.quota-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-family: var(--font);
+  white-space: nowrap;
+  line-height: 1;
+  transition: all 0.2s ease;
+}
+.quota-badge.premium {
+  background: linear-gradient(135deg, rgba(0, 196, 140, 0.18), rgba(0, 196, 140, 0.04));
+  border-color: var(--accent);
+  box-shadow: 0 0 12px rgba(0, 196, 140, 0.25);
+}
