@@ -195,9 +195,13 @@ async function apiFetch(path, opts = {}) {
 function updateUserUI() {
   const u = auth.user;
   if (!u) return;
-  const nameEl = $('#userName'); if (nameEl) nameEl.textContent = (u.name || u.email || 'User').split(' ')[0];
+
+  const nameEl = $('#userName');
+  if (nameEl) nameEl.textContent = (u.name || u.email || 'User').split(' ')[0];
+
   const av = $('#userAvatar');
   if (av) { av.src = u.picture || ''; av.style.display = u.picture ? 'block' : 'none'; }
+
   const q = $('#quotaLabel');
   const badge = $('#userBadge');
   if (q && badge) {
@@ -213,6 +217,24 @@ function updateUserUI() {
       badge.classList.remove('premium');
     }
   }
+
+  // NEW — the pill badge next to Logout
+  const qb = $('#quotaBadge');
+  if (qb) {
+    if (u.premium) {
+      if (u.is_admin) {
+        qb.textContent = 'Admin · Unlimited';
+      } else {
+        const hrs = Math.max(0, Math.ceil((u.premium_until - Date.now()) / 3600000));
+        qb.textContent = `Premium · ${hrs}h`;
+      }
+      qb.classList.add('premium');
+    } else {
+      qb.textContent = `${Number(u.trial_remaining) || 0} of ${Number(u.trial_limit) || 0} free`;
+      qb.classList.remove('premium');
+    }
+  }
+
   const upgrade = $('#upgradeBtn');
   if (upgrade) upgrade.classList.toggle('hidden', !!u.premium);
 }
