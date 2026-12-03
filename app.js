@@ -345,15 +345,8 @@ async function loadPublicSettings() {
 function enterApp() {
   $('#signinScreen').classList.add('hidden');
   $('#app').classList.remove('hidden');
-  updateUserUI();
-  updateModelUI();
-  setTeachUI();
-  wireEvents();
-  updateDocCount();
-  renderDocsPanel();
-  if (!worker) initEmbedderWorker();
 
-  // One-time Logout button
+  // ── Create Logout button + Quota badge FIRST so updateUserUI can fill them ──
   const wipeBtn = $('#wipeBtn');
   if (wipeBtn && !$('#logoutBtn')) {
     const logoutBtn = document.createElement('button');
@@ -368,7 +361,23 @@ function enterApp() {
       location.reload();
     };
     wipeBtn.parentNode.appendChild(logoutBtn);
+
+    // Quota badge — right after Logout, styled like the app buttons
+    const quotaBadge = document.createElement('span');
+    quotaBadge.id = 'quotaBadge';
+    quotaBadge.className = 'quota-badge';
+    quotaBadge.textContent = '— free';
+    wipeBtn.parentNode.appendChild(quotaBadge);
   }
+
+  updateUserUI();
+  updateModelUI();
+  setTeachUI();
+  wireEvents();
+  updateDocCount();
+  renderDocsPanel();
+  if (!worker) initEmbedderWorker();
+
   // Move upgrade button to the left of the camera for visibility
   const upgradeBtn = $('#upgradeBtn');
   const cameraBtn = $('#imageInput')?.parentElement;
