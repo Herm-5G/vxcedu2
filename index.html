@@ -11,11 +11,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <!-- 🔒 SECURITY HEADERS (Updated to allow Google Sign-In) -->
+  <!-- 🔒 SECURITY HEADERS (Updated to allow Google Identity Services) -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
     script-src 'self' 'unsafe-eval' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://accounts.google.com https://apis.google.com https://www.gstatic.com https://ssl.gstatic.com;
-    style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.googleapis.com https://accounts.google.com;
+    style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.googleapis.com https://accounts.google.com https://accounts.google.com/gsi/style;
     font-src 'self' data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.gstatic.com https://www.gstatic.com;
     img-src 'self' data: blob: https://*.googleusercontent.com https://quickchart.io https://mermaid.ink https://www.google.com https://www.gstatic.com https://ssl.gstatic.com https://accounts.google.com;
     connect-src 'self' https://edu.hermanedaru.workers.dev https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://cdn-lfs.huggingface.co https://quickchart.io https://mermaid.ink https://en.wikipedia.org https://accounts.google.com https://www.gstatic.com https://ssl.gstatic.com https://content.googleapis.com;
@@ -41,6 +41,8 @@
   <!-- External Scripts (Secured) -->
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  
+  <!-- Google Identity Services Script -->
   <script src="https://accounts.google.com/gsi/client" async defer crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 </head>
 <body>
