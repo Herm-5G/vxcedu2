@@ -455,6 +455,18 @@ async function submitPaymentRequest() {
 
 /* ───────────── Admin ───────────── */
 function openAdmin() {
+  // 1. AUTO-DETECT: If logged in via Google and user.is_admin is true, bypass password
+  if (auth.user && auth.user.is_admin && auth.token) {
+    // Reuse the existing Google JWT to authenticate admin API calls
+    setAdminToken(auth.token); 
+    $('#adminLoginView').classList.add('hidden');
+    $('#adminPanelView').classList.remove('hidden');
+    loadAdminTab('users');
+    $('#adminModal').classList.remove('hidden');
+    return;
+  }
+
+  // 2. FALLBACK: Otherwise, show the password login screen
   if (isAdminAuthed()) {
     $('#adminLoginView').classList.add('hidden');
     $('#adminPanelView').classList.remove('hidden');
@@ -467,7 +479,6 @@ function openAdmin() {
   }
   $('#adminModal').classList.remove('hidden');
 }
-
 async function adminLogin() {
   if (!rateLimit('adminLogin')) return;
   const pw = $('#adminPassword').value;
