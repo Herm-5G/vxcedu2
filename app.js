@@ -864,16 +864,11 @@ function updateModelUI() {
 function setTeachUI() { const btn = $('#teachBtn'); if (btn) btn.classList.toggle('active', ui.teachMode); }
 
 /* ───────────── Rendering ───────────── */
-/* ───────────── Rendering ───────────── */
 function renderQuickCharts(container) {
   container.querySelectorAll('pre code.language-quickchart').forEach(block => {
     try {
       let raw = block.textContent.trim();
-
-      // Strip accidental outer fences (some models double-wrap)
       raw = raw.replace(/^```(?:json|quickchart)?\s*/i, '').replace(/```$/, '').trim();
-
-      // Remove trailing commas that LLMs sometimes emit
       raw = raw.replace(/,\s*([}\]])/g, '$1');
 
       let config;
@@ -881,22 +876,20 @@ function renderQuickCharts(container) {
         config = JSON.parse(raw);
       } catch (err) {
         console.warn('QuickChart JSON parse failed:', err, raw);
-        return; // leave the code block visible so the user sees something
+        return;
       }
 
-      // ✅ REQUIRED: /chart?c=  — this was the missing piece
-      const url =
-        'https://quickchart.io/chart?w=800&h=400&bkg=white&c=' +
-        encodeURIComponent(JSON.stringify(config));
+      const url = 'https://quickchart.io/chart?w=800&h=400&bkg=white&c=' + encodeURIComponent(JSON.stringify(config));
 
       const img = document.createElement('img');
       img.src = url;
       img.alt = 'Generated Chart';
       img.className = 'chart-img';
-      img.loading = 'lazy';
+      // Added inline styles to ensure the graph is always visible and centered
+      img.style.cssText = 'max-width: 100%; height: auto; display: block; margin: 15px auto; border-radius: 8px; background: #fff; padding: 10px;';
+      
       img.onerror = () => {
         console.warn('QuickChart failed to load:', url);
-        // Fail gracefully — show the config rather than a broken image icon
         const pre = document.createElement('pre');
         pre.textContent = raw;
         img.replaceWith(pre);
@@ -908,8 +901,6 @@ function renderQuickCharts(container) {
     }
   });
 }
-
-
 
 function renderMarkdownWithMath(md) {
   const stash = [];
@@ -936,15 +927,17 @@ function renderMarkdownWithMath(md) {
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_m, t) => tex(t, true));
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_m, t) => tex(t, true));
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_m, t) => tex(t, false));
-  text = text.replace(/\$([^\s$][^$\n]*?[^\s$])\$/g, (m, t) => {
-    if (/^\d+([.,]\d+)?$/.test(t)) return m;
-    return tex(t, false);
+  
+  // ✅ FIXED: Regex now correctly matches single characters like $y$, $x$, $m$
+  text = text.replace(/\$([^$\n]+?)\$/g, (m, t) => {
+    const clean = t.trim();
+    if (!clean || /^\d+([.,]\d+)?$/.test(clean)) return m;
+    return tex(clean, false);
   });
 
   const html = window.marked ? window.marked.parse(text) : text;
   return { html, stash };
 }
-
 
 function addMessage(role, content, opts = {}) {
   $('#emptyState')?.classList.add('hidden');
@@ -962,7 +955,7 @@ function addMessage(role, content, opts = {}) {
         div.textContent = content;
       } else {
         const { html, stash } = renderMarkdownWithMath(content);
-        let safe = window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'] });
+        let safe = window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'], ADD_ATTR: ['class', 'target'] });
         safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
         div.innerHTML = safe;
                 div.querySelectorAll('code.language-mermaid').forEach(block => {
@@ -1087,7 +1080,7 @@ async function exportToPDF(markdown, title, btnEl) {
   <div class="pdf-body"></div>`;
   const body = container.querySelector('.pdf-body');
   const { html, stash } = renderMarkdownWithMath(cleanMd);
-  let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'] }) : esc(cleanMd);
+  let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'], ADD_ATTR: ['class'] }) : esc(cleanMd);
   safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
   body.innerHTML = safe;
 
@@ -1219,7 +1212,7 @@ async function exportToWord(markdown, title, btnEl) {
       .trim();
     const mdWithUnicode = preprocessMathForWord(cleanMd);
     const html = window.marked ? window.marked.parse(mdWithUnicode) : esc(mdWithUnicode);
-    const safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'] }) : esc(mdWithUnicode);
+    const safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'], ADD_ATTR: ['class'] }) : esc(mdWithUnicode);
     const contentDiv = document.createElement('div');
     contentDiv.innerHTML = safe;
 
