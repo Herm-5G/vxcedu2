@@ -1,12 +1,6 @@
 /* ============================================================================
    Mofie Study AI — app.js
-   Fully reconstructed + bug fixes:
-     • Completed truncated processImages()
-     • Added missing: handleQuery, handleFileUploads, extractPdfText,
-       extractDocxText, extractTextFile, wireEvents, initDB, updateDocCount, init
-     • Fixed: double quota charge (images), enterApp re-init of worker,
-       DOMPurify fail-closed on XSS fallback, lastUserMsg selection,
-       tryRestoreSession clearing on transient errors, Google retry guard
+   Complete implementation with PDF/Mermaid restore + Google Sign-In fix.
    ============================================================================ */
 
 const WORKER_BASE_URL = 'https://edu.hermanedaru.workers.dev';
@@ -225,34 +219,24 @@ function updateUserUI() {
 
 let googleInitRetries = 0;
 let googleInitialized = false;
+let googleInitTimer = null;
+
 function initGoogleSignIn() {
   if (googleInitialized) return;
-  if (!window.google?.accounts?.id) {
-    googleInitRetries++;
-    if (googleInitRetries > 20) {
-      const wrap = $('#googleBtnWrap');
-      if (wrap) {
-        wrap.innerHTML = `<p style="color:var(--danger);font-size:0.85rem;margin-top:10px;">
-          Failed to load Google Sign-In.<br>Please disable your adblocker or check your network and refresh.
-        </p>`;
-      }
-      return;
-    }
-    setTimeout(initGoogleSignIn, 500);
-    return;
-  }
-  googleInitialized = true;
+  if (window.google?.accounts?.id) {
+    googleInitialized = true;
+    clearTimeout(googleInitTimer);
 
-  google.accounts.id.initialize({
-    client_id: GOOGLE_CLIENT_ID,
-    callback: handleGoogleCredential,
-    ux_mode: 'popup',
-    auto_select: false,
-    itp_support: true,
-  });
+    google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: handleGoogleCredential,
+      ux_mode: 'popup',
+      auto_select: false,
+      itp_support: true,
+    });
 
-  const wrap = $('#googleBtnWrap');
-  if (wrap) {
+    const wrap = $('#googleBtnWrap');
+    if (!wrap) return;
     wrap.innerHTML = `
       <button id="customGoogleBtn" class="custom-google-btn">
         <svg viewBox="0 0 48 48">
@@ -276,7 +260,30 @@ function initGoogleSignIn() {
         }
       });
     });
+    return;
   }
+
+  googleInitRetries++;
+  if (googleInitRetries > 20) {
+    const wrap = $('#googleBtnWrap');
+    if (wrap) {
+      wrap.innerHTML = `
+        <p style="color:var(--danger);font-size:0.85rem;margin-top:10px;line-height:1.5;">
+          Could not load Google Sign-In.<br>
+          <small style="color:var(--muted);">Check that your browser allows scripts from accounts.google.com.</small>
+        </p>
+        <button id="retryGoogle" class="custom-google-btn" style="margin-top:10px;">
+          <span>Try again</span>
+        </button>`;
+      $('#retryGoogle').addEventListener('click', () => {
+        googleInitRetries = 0;
+        initGoogleSignIn();
+      });
+    }
+    return;
+  }
+
+  googleInitTimer = setTimeout(initGoogleSignIn, 500);
 }
 
 async function handleGoogleCredential(response) {
@@ -297,7 +304,10 @@ async function handleGoogleCredential(response) {
     await loadPublicSettings();
     enterApp();
   } catch (e) {
-    if (statusEl) { statusEl.textContent = 'Failed to sign in. Please try again.'; statusEl.className = 'auth-status error'; }
+    if (statusEl) {
+      statusEl.textContent = 'Failed to sign in. Please try again.';
+      statusEl.className = 'auth-status error';
+    }
   }
 }
 
@@ -892,9 +902,39 @@ async function exportToPDF(markdown, title, btnEl) {
   let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'] }) : esc(cleanMd);
   safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
   body.innerHTML = safe;
+
+  const imageLoadPromises = [];
+  body.querySelectorAll('pre code.language-quickchart').forEach(block => {
+    try {
+      const config = JSON.parse(block.textContent.trim());
+      const url = 'https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(config));
+      const img = document.createElement('img');
+      img.src = url; img.crossOrigin = 'anonymous';
+      imageLoadPromises.push(new Promise(r => { img.onload = r; img.onerror = r; }));
+      block.parentElement.replaceWith(img);
+    } catch {}
+  });
+  body.querySelectorAll('code.language-mermaid').forEach(block => {
+    const pre = block.parentElement;
+    const mermaidDiv = document.createElement('div');
+    mermaidDiv.className = 'mermaid';
+    mermaidDiv.textContent = block.textContent;
+    pre.replaceWith(mermaidDiv);
+  });
+  
   wrapper.appendChild(container);
   document.body.appendChild(wrapper);
+  
+  if (window.mermaid && body.querySelectorAll('.mermaid').length) {
+    try {
+      window.mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict' });
+      await window.mermaid.run({ nodes: body.querySelectorAll('.mermaid') });
+      window.mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict' });
+    } catch {}
+  }
+  await Promise.all(imageLoadPromises);
   await new Promise(r => setTimeout(r, 500));
+  
   const h = container.scrollHeight || container.offsetHeight;
   let scale = 2;
   if (h > 8000) scale = 1.75;
@@ -914,6 +954,33 @@ async function exportToPDF(markdown, title, btnEl) {
     showToast('PDF downloaded successfully!', 'success');
   } catch { showToast('Failed to generate PDF', 'error'); }
   finally { document.body.removeChild(wrapper); btnEl.innerHTML = originalText; }
+}
+
+async function fetchChartDataURI(config, timeoutMs = 6000) {
+  try {
+    const url = 'https://quickchart.io/chart?w=800&h=400&c=' + encodeURIComponent(JSON.stringify(config));
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(t);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(null); fr.readAsDataURL(blob); });
+  } catch { return null; }
+}
+
+async function fetchMermaidDataURI(code, timeoutMs = 6000) {
+  try {
+    const b64 = btoa(unescape(encodeURIComponent(code))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const url = `https://mermaid.ink/img/${b64}?bgColor=FFFFFF`;
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    const res = await fetch(url, { signal: ctrl.signal });
+    clearTimeout(t);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(null); fr.readAsDataURL(blob); });
+  } catch { return null; }
 }
 
 function latexToUnicode(tex) {
@@ -967,6 +1034,27 @@ async function exportToWord(markdown, title, btnEl) {
     const safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan'] }) : esc(mdWithUnicode);
     const contentDiv = document.createElement('div');
     contentDiv.innerHTML = safe;
+
+    for (const block of contentDiv.querySelectorAll('pre code.language-quickchart')) {
+      try {
+        const cfg = JSON.parse(block.textContent.trim());
+        const uri = await fetchChartDataURI(cfg);
+        const img = document.createElement('img');
+        img.alt = 'Chart';
+        img.style.cssText = 'max-width:100%;display:block;margin:10pt auto;';
+        img.src = uri || ('https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(cfg)));
+        block.parentElement.replaceWith(img);
+      } catch {}
+    }
+    for (const block of contentDiv.querySelectorAll('pre code.language-mermaid')) {
+      const code = block.textContent;
+      const uri = await fetchMermaidDataURI(code);
+      const holder = document.createElement('div');
+      if (uri) holder.innerHTML = `<img src="${uri}" alt="Diagram" style="max-width:100%;display:block;margin:10pt auto;">`;
+      else holder.innerHTML = `<p style="font-size:9pt;color:#666;font-style:italic;">[Diagram]</p><pre style="background:#f5f5f5;border:1px solid #ddd;padding:8pt;font-size:9pt;white-space:pre-wrap;">${esc(code)}</pre>`;
+      block.parentElement.replaceWith(holder);
+    }
+
     const fullHtml = `<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
     <head><meta charset='utf-8'><title>${esc(title)}</title>
     <style>
