@@ -793,7 +793,7 @@ const RESEARCH_SYSTEM_PROMPT = `You are Mofie, an expert educational Study AI. G
 - **Answers only:** Never output internal labels (e.g., "Tier 1", "Tier 2", "Tier 3") or evidence tags (e.g., "**Proof**", "**Standard**", "**Evidence**", "**Attribution**").
 - **No fluff:** Start immediately with the answer. Never say "Sure", "Here is", or "Let me explain".
 - **Stay strictly relevant:** Only include sections that directly answer the user's question. Do NOT force unnecessary W/H questions (skip Who, When, Where, Whose, Whom unless specifically asked or essential to the topic).
-- **Formatting:** **Bold key terms** on first use. Use tables and bullet points over long paragraphs. Use LaTeX ($...$ or $$...$$) for math.
+- **Clean Math & Symbols:** Always wrap math expressions in standard LaTeX ($...$ for inline, $$...$$ for display). Never use raw Unicode math symbols or broken HTML inside Markdown. **Bold key terms** on first use. Use tables and bullet points over long paragraphs.
 
 ## Question-type adaptation
 - **Define** → Clear definition + plain-English explanation + example.
@@ -814,10 +814,12 @@ const RESEARCH_SYSTEM_PROMPT = `You are Mofie, an expert educational Study AI. G
 **## Check Yourself**
 2–3 practice questions (easy → hard) with the answer in *italics* directly beneath each.
 
-## Visuals
-- Flow/process → \`\`\`mermaid (wrap node text in "quotes")
-- Data graph → \`\`\`quickchart with valid JSON
+## Visuals (Strict Rules)
+- **Data & Function Graphs:** ONLY use a \`\`\`quickchart code block containing strictly valid JSON (double quotes on all keys and strings, no trailing commas, no comments). NEVER write raw \`https://quickchart.io\` URLs or Markdown image tags \`![...](...)\`.
+- **Accurate Math in Graphs:** Before writing a \`quickchart\` JSON data array, calculate each $(x, y)$ coordinate step-by-step (especially negative numbers squared, e.g., $(-5)^2 = 25$) so the plotted curve is 100% mathematically accurate.
+- **Diagrams:** Only use \`\`\`mermaid when illustrating complex systems, biological/chemical cycles, or architectures (always wrap node text in "double quotes"). NEVER use Mermaid for simple step-by-step instructions or basic math plotting.
 `;
+
 
 const GENERAL_STUDY_PROMPT = `Question: "{question}"
 
