@@ -219,8 +219,26 @@ function updateUserUI() {
   if (upgrade) upgrade.classList.toggle('hidden', !!u.premium);
 }
 
+let googleInitRetries = 0;
 function initGoogleSignIn() {
-  if (!window.google?.accounts?.id) { setTimeout(initGoogleSignIn, 300); return; }
+  if (!window.google?.accounts?.id) {
+    googleInitRetries++;
+    // If it fails after ~6 seconds (20 tries), show an error message
+    if (googleInitRetries > 20) {
+      const wrap = $('#googleBtnWrap');
+      if (wrap) {
+        wrap.innerHTML = `
+          <p style="color:var(--danger);font-size:0.85rem;margin-top:10px;">
+            Failed to load Google Sign-In.<br>Please disable your adblocker or check your network and refresh.
+          </p>
+        `;
+      }
+      return;
+    }
+    setTimeout(initGoogleSignIn, 300);
+    return;
+  }
+  
   google.accounts.id.initialize({
     client_id: GOOGLE_CLIENT_ID,
     callback: handleGoogleCredential,
@@ -228,6 +246,7 @@ function initGoogleSignIn() {
     auto_select: false,
     itp_support: true,
   });
+
   const wrap = $('#googleBtnWrap');
   if (wrap) {
     wrap.innerHTML = `
@@ -242,17 +261,20 @@ function initGoogleSignIn() {
       </button>
       <div id="authStatus" class="auth-status hidden"></div>
     `;
+    
     $('#customGoogleBtn').addEventListener('click', () => {
       google.accounts.id.prompt((notification) => {
         if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-          wrap.innerHTML = '';
-          google.accounts.id.renderButton(wrap, { theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with', width: 300 });
+          wrap.innerHTML = ''; 
+          google.accounts.id.renderButton(wrap, {
+            theme: 'filled_black', size: 'large', shape: 'pill',
+            text: 'signin_with', width: 300,
+          });
         }
       });
     });
   }
 }
-
 async function handleGoogleCredential(response) {
   const statusEl = $('#authStatus');
   if (!response || typeof response.credential !== 'string' || !response.credential) return;
