@@ -290,7 +290,7 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     });
     const fb = quiz.body.querySelector('#quizFeedback');
     fb.classList.remove('hidden');
-    fb.innerHTML = `<div class="fb-title ${correct ? 'ok' : 'bad'}">${correct ? '✓ Correct' : '✗ Not quite'}</div><div class="fb-why"><strong>Why:</strong> ${renderInline(q.why || '')}</div>${!correct && q.misconception ? `<div class="fb-misconception"><strong>Why "${letter}" is tempting:</strong> ${renderInline(q.misconception)}</div>` : ''}<div class="fb-actions"><button class="copy-btn" id="quizDiscuss">Discuss in chat</button></div>`;
+ fb.innerHTML = `<div class="fb-title ${correct ? 'ok' : 'bad'}">${correct ? '✓ Correct' : '✗ Not quite'}</div><div class="fb-why"><strong>Why:</strong> ${renderInline(q.why || '')}</div>${!correct && q.misconception ? `<div class="fb-misconception"><strong>Why "${letter}" is tempting:</strong> ${renderInline(q.misconception)}</div>` : ''}<div class="fb-actions"><button class="quiz-discuss-btn" id="quizDiscuss">Discuss in chat</button></div>`;
     fb.querySelector('#quizDiscuss').onclick = () => {
       closeQuiz();
       App.handleQuery(`I just answered "${letter}" but the correct answer is "${q.correct}" for: "${q.stem}". Explain why my choice was wrong and what I should have noticed.`);
