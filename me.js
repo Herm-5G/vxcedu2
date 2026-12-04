@@ -395,26 +395,45 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
 
   /* ── Wire: inject Quiz + Progress buttons ── */
   function wire() {
-    const upg = document.getElementById('upgradeBtn');
-    const camera = document.getElementById('imageInput')?.parentElement;
-    const anchor = upg || camera;
-    if (!anchor || document.getElementById('quizMeBtn')) return;
-    const btn = document.createElement('button');
-    btn.id = 'quizMeBtn'; btn.type = 'button';
-    btn.className = upg ? upg.className : 'menu-trigger';
-    btn.innerHTML = '<span>Quiz</span>';
-    btn.style.cssText = 'background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;font-weight:600;';
-    btn.onclick = () => openQuiz({});
-    anchor.parentNode.insertBefore(btn, anchor);
-    const prog = document.createElement('button');
-    prog.id = 'progressBtn'; prog.type = 'button';
-    prog.className = btn.className;
-    prog.innerHTML = '<span>📊</span>';
-    prog.style.cssText = 'background:rgba(255,255,255,.08);color:inherit;font-weight:600;';
-    prog.onclick = () => openProgress();
-    anchor.parentNode.insertBefore(prog, anchor);
-  }
+  // Anchor: prefer the (possibly hidden) Upgrade button — the row wraps anyway.
+  const upg    = document.getElementById('upgradeBtn');
+  const camera = document.getElementById('imageInput')?.parentElement;
+  const anchor = upg || camera;
+  if (!anchor || document.getElementById('quizMeBtn')) return;
 
+  // ── Quiz button — green accent, matches .teach-btn styling ──
+  const btn = document.createElement('button');
+  btn.id = 'quizMeBtn';
+  btn.type = 'button';
+  btn.className = 'teach-btn';
+  btn.title = 'Practice quiz';
+  btn.style.cssText = 'color:var(--accent);border-color:var(--accent);';
+  btn.innerHTML = `
+    <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2"
+         fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9 11l3 3L22 4"></path>
+      <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+    </svg>
+    <span>Quiz</span>`;
+  btn.onclick = () => openQuiz({});
+  anchor.parentNode.insertBefore(btn, anchor);
+
+  // ── Progress button — subtle icon only, matches .teach-btn muted style ──
+  const prog = document.createElement('button');
+  prog.id = 'progressBtn';
+  prog.type = 'button';
+  prog.className = 'teach-btn';
+  prog.title = 'Your progress';
+  prog.innerHTML = `
+    <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2"
+         fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="18" y1="20" x2="18" y2="10"></line>
+      <line x1="12" y1="20" x2="12" y2="4"></line>
+      <line x1="6"  y1="20" x2="6"  y2="14"></line>
+    </svg>`;
+  prog.onclick = () => openProgress();
+  anchor.parentNode.insertBefore(prog, anchor);
+}
   /* ── Export (PDF / Word) — moved here from app.js ── */
   const PDF_CSS = `.pdf-wrap{width:210mm;padding:14mm 16mm;background:#fff;color:#000;font:10.5pt/1.55 Arial,sans-serif}.pdf-wrap *{color:#000!important;-webkit-text-fill-color:#000!important;box-sizing:border-box}.pdf-wrap h1{font-size:19pt;font-weight:800;margin:0 0 10pt;padding-bottom:6pt;border-bottom:2px solid #000;page-break-after:avoid}.pdf-wrap h2{font-size:14.5pt;font-weight:700;margin:16pt 0 8pt;padding-bottom:4pt;border-bottom:1px solid #444;page-break-after:avoid}.pdf-wrap h3{font-size:12pt;font-weight:700;margin:12pt 0 6pt;page-break-after:avoid}.pdf-wrap p{margin:6pt 0;orphans:3;widows:3}.pdf-wrap ul,.pdf-wrap ol{padding-left:22pt;margin:8pt 0}.pdf-wrap li{margin:3pt 0;line-height:1.55}.pdf-wrap blockquote{border-left:3px solid #000;margin:10pt 0;padding:6pt 12pt;background:#f5f5f5;font-style:italic}.pdf-wrap code{background:#f0f0f0;padding:1pt 5pt;border-radius:3pt;font-family:'Courier New',monospace;font-size:9.5pt;border:1px solid #ddd}.pdf-wrap pre{background:#f5f5f5;border:1px solid #ddd;border-radius:4pt;padding:8pt 10pt;margin:8pt 0;overflow-x:auto;page-break-inside:avoid}.pdf-wrap pre code{background:transparent;border:none;padding:0;font-size:9pt;white-space:pre-wrap;word-wrap:break-word}.pdf-wrap table{width:100%;table-layout:fixed;border-collapse:collapse;margin:10pt 0;font-size:9.5pt}.pdf-wrap th,.pdf-wrap td{border:1px solid #333;padding:6pt 8pt;text-align:left;vertical-align:top;word-break:break-word;overflow-wrap:break-word}.pdf-wrap th{background:#e8e8e8!important;font-weight:700;font-size:9pt}.pdf-wrap img{max-width:100%!important;height:auto!important;display:block;margin:10pt auto}.pdf-wrap .katex{color:#000!important;font-size:1em!important}`;
 
