@@ -127,6 +127,29 @@
       <div id="googleBtnWrap"></div>
       
       <p class="signin-terms">By signing in, you agree to our fair-use policy. One account per email.</p>
+
+      <!-- Copyright + Developer Footer -->
+      <footer class="signin-footer">
+        <p class="copyright-line">&copy; 2025 Mofie Study AI. All rights reserved.</p>
+        <p class="developer-line">Developed by Mofie Team</p>
+        <div class="contact-row">
+          <a href="tel:+256731817284" class="contact-item" aria-label="Call developer">
+            <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2"
+                 fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
+            </svg>
+            <span>+256 731 817 284</span>
+          </a>
+          <a href="mailto:mofiestudyai@gmail.com" class="contact-item" aria-label="Email developer">
+            <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2"
+                 fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+              <polyline points="22,6 12,13 2,6"></polyline>
+            </svg>
+            <span>mofiestudyai@gmail.com</span>
+          </a>
+        </div>
+      </footer>
     </div>
   </div>
 
@@ -281,7 +304,12 @@
   <!-- Paywall Modal -->
   <div id="paywallModal" class="modal-overlay hidden">
     <div class="modal-box paywall-box">
-      <div class="paywall-badge">⭐</div>
+      <div class="paywall-badge">
+        <svg viewBox="0 0 24 24" width="24" height="24" stroke="var(--accent)"
+             stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="12 2 15 8 22 9 17 14 18 21 12 18 6 21 7 14 2 9 9 8 12 2"></polygon>
+        </svg>
+      </div>
       <h2 id="paywallTitle" class="paywall-title">Free trial used up</h2>
       <p id="paywallMsg" class="paywall-msg"></p>
       <p id="paywallInstructions" class="paywall-instructions"></p>
@@ -318,4 +346,4 @@
 
   <script type="module" src="app.js"></script>
 </body>
-</html>
+  </html>
