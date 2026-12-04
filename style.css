@@ -1077,3 +1077,11 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; position: 
   height: auto;
   max-height: 450px;
 }
+/* Level selector in the teach row */
+#levelDropdown .teach-btn { color: var(--accent); border-color: rgba(0,196,140,.35); }
+#levelDropdown .teach-btn:hover { border-color: var(--accent); }
+#profileCountryGrid .teach-btn { padding: 7px 10px; font-size: .75rem; }
+
+@media (max-width: 380px) {
+  #profileCountryGrid { grid-template-columns: 1fr !important; }
+}
