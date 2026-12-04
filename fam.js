@@ -61,7 +61,7 @@ let currentAbortController = null, embedResolvers = new Map(), embedIdCounter = 
 let chatHistory = [];
 const MAX_HISTORY_TURNS = 6;
 const settings = { models: { ...DEFAULT_MODELS }, activeModel: 'groq' };
-const ui = { teachMode: false, studentLevel: 'secondary' }; // Added studentLevel
+const ui = { teachMode: false, studentLevel: 'secondary' };
 const MODEL_MAP = { groq: 'mofie', gemini: 'beta' };
 const auth = { token: null, user: null, publicSettings: null };
 let adminToken = null, adminTokenExpiresAt = 0, _adminExpiryTimer = null;
