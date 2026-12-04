@@ -7,7 +7,7 @@ const WORKER_BASE_URL = 'https://edu.hermanedaru.workers.dev';
 const GOOGLE_CLIENT_ID = '1095198081370-7o9m14hnqd3ohr1b3o235hcc6dbsjefr.apps.googleusercontent.com';
 const AI_NAME = 'Mofie';
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
-const DEFAULT_MODELS = { groq: 'openai/gpt-oss-120b', gemini: 'gemini-3.5-flash-lite' };
+const DEFAULT_MODELS = { groq: 'openai/gpt-oss-120b', gemini: 'gemini-3.8-flash' };
 const MAP_CHUNK_CHARS = 12000;
 
 const SECURITY = {
