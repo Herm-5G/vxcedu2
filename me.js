@@ -97,17 +97,15 @@ Rules: concepts must be specific (not "math"). cards are recall prompts, one fac
   }
 
   /* ── Quiz engine ── */
-  const QUIZ_SYSTEM = `You are a top exam setter. Generate multiple-choice questions at the requested difficulty. Return ONLY valid JSON.
+  const QUIZ_SYSTEM = `You are a top exam setter for secondary and university levels. Generate multiple-choice questions at the requested difficulty. Return ONLY valid JSON.
 
 Rules:
 - Exactly 4 options per question (A, B, C, D). Exactly one correct.
+- **Syllabus Target:** If a syllabus (e.g., UNEB, IGCSE) is specified, you MUST generate questions modeled exactly on actual past paper questions from that syllabus, spanning from 2010 up to the current year.
 - Every wrong option must target a real misconception — never filler.
 - Progress: recall → application → analysis.
-- Math in $...$ inline or $$...$$ display. NEVER output raw LaTeX commands outside of math mode.
-- Use exam-style language.
-- IF A QUESTION REQUIRES A VISUAL (e.g., labeling the heart, anatomy, geometry, physics diagrams): Include a highly accurate, detailed \`\`\`svg block INSIDE the "stem" field. Ensure the SVG paths are realistic and exact to real-world objects. Include labels using <text> tags. Do NOT use Mermaid for this.
-- FOR SYLLABUS: If the user requests UNEB, IGCSE, IB, KCSE, WAEC, or SAT, generate questions that closely mirror past papers from these boards from previous years up to the present date.
-- FOR LEVEL: Tailor the complexity and framing exactly to the requested Student Level (Secondary, University, or Technical/Vocational).`;
+- Math in $...$ inline or $$...$$ display.
+- Use exam-style language.`;
 
   const quiz = { root: null, body: null, state: null, cssInjected: false };
 
@@ -117,63 +115,90 @@ Rules:
     const style = document.createElement('style');
     style.id = 'quiz-css';
     style.textContent = `
-      .quiz-modal{position:fixed;inset:0;background:rgba(0,0,0,.7);backdrop-filter:blur(2px);z-index:9000;display:flex;align-items:center;justify-content:center;padding:20px}
-      .quiz-modal.hidden{display:none}
-      .quiz-panel{background:var(--surface);border:1px solid var(--border);color:var(--text);width:100%;max-width:560px;max-height:92dvh;overflow-y:auto;border-radius:16px;padding:22px;box-shadow:0 10px 30px rgba(0,0,0,.5);font-family:var(--font)}
-      .quiz-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
-      .quiz-title{font-size:1.05rem;font-weight:700;color:var(--text);letter-spacing:-.01em}
-      .quiz-close{background:none;border:none;color:var(--muted);font-size:1.6rem;cursor:pointer;padding:2px 10px;line-height:1;border-radius:8px;transition:all .15s ease}
-      .quiz-close:hover{background:var(--surface-light);color:var(--text)}
-      .quiz-progress{font-size:.75rem;color:var(--muted);margin-bottom:12px;display:flex;justify-content:space-between;font-weight:500}
-      .quiz-stem{font-size:.98rem;line-height:1.65;margin:14px 0 16px;color:var(--text)}
-      .quiz-stem .svg-diagram-wrapper { display: flex; justify-content: center; margin: 16px 0; padding: 10px; background: rgba(255,255,255,.05); border-radius: 8px; overflow: hidden; }
-      .quiz-stem svg { max-width: 100%; height: auto; max-height: 400px; }
-      .quiz-options{display:flex;flex-direction:column;gap:8px}
-      .quiz-option{display:flex;align-items:flex-start;gap:12px;padding:12px 15px;background:var(--surface-light);border:1px solid var(--border);border-radius:10px;color:var(--text);text-align:left;font-size:.9rem;cursor:pointer;transition:all .15s ease;font-family:var(--font);line-height:1.5}
-      .quiz-option:hover:not(:disabled){background:#333;border-color:rgba(0,196,140,.4)}
-      .quiz-option.correct{background:rgba(0,196,140,.15);border-color:var(--accent)}
-      .quiz-option.wrong{background:rgba(255,85,85,.14);border-color:var(--danger)}
-      .quiz-option.dim{opacity:.4}
-      .quiz-option:disabled{cursor:default}
-      .opt-letter{font-weight:700;min-width:16px;color:var(--accent);flex-shrink:0}
-      .quiz-option.wrong .opt-letter{color:var(--danger)}
-      .opt-text{flex:1;word-break:break-word}
-      .quiz-feedback{margin-top:14px;padding:14px;background:rgba(255,255,255,.03);border-radius:10px;border:1px solid var(--border)}
-      .quiz-feedback.hidden{display:none}
-      .fb-title{font-weight:700;margin-bottom:8px;font-size:.95rem}
-      .fb-title.ok{color:var(--accent)}
-      .fb-title.bad{color:var(--danger)}
-      .fb-why,.fb-misconception{margin:8px 0;line-height:1.6;font-size:.85rem;color:var(--text)}
-      .fb-misconception{color:var(--warning)}
-      .fb-actions{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
-      .quiz-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
-      .quiz-config label{display:block;margin-bottom:12px;font-size:.82rem;font-weight:500;color:var(--muted);letter-spacing:.02em}
-      .quiz-config input{display:block;width:100%;margin-top:6px;padding:9px 12px;background:var(--surface-light);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:.9rem;font-family:var(--font);transition:border-color .2s ease}
-      .quiz-config input:focus{outline:none;border-color:var(--accent)}
+      .quiz-modal {
+        position: fixed; inset: 0; background: rgba(0,0,0,.8); backdrop-filter: blur(4px);
+        z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 20px;
+        animation: quizFadeIn 0.2s ease-out;
+      }
+      .quiz-modal.hidden { display: none; }
+      @keyframes quizFadeIn { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes quizSlideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
       
-      /* Custom Select Styles */
-      .custom-select-wrapper { position: relative; margin-top: 6px; }
-      .custom-select-trigger { width: 100%; padding: 9px 12px; background: var(--surface-light); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: .9rem; font-family: var(--font); text-align: left; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
-      .custom-select-trigger:after { content: '▾'; color: var(--muted); }
-      .custom-select-options { position: absolute; top: 100%; left: 0; right: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-top: 4px; z-index: 10; box-shadow: 0 4px 12px rgba(0,0,0,.5); max-height: 200px; overflow-y: auto; }
-      .custom-select-options.hidden { display: none; }
-      .custom-select-option { width: 100%; padding: 10px 12px; background: none; border: none; border-bottom: 1px solid rgba(255,255,255,.05); color: var(--text); text-align: left; font-size: .85rem; cursor: pointer; font-family: var(--font); }
-      .custom-select-option:last-child { border-bottom: none; }
-      .custom-select-option:hover { background: var(--surface-light); color: var(--accent); }
-      .custom-select-option.selected { color: var(--accent); font-weight: 600; }
+      .quiz-panel {
+        background: var(--surface); border: 1px solid rgba(255,255,255,0.1); color: var(--text);
+        width: 100%; max-width: 580px; max-height: 90dvh; overflow-y: auto; border-radius: 18px;
+        padding: 24px; box-shadow: 0 20px 40px rgba(0,0,0,0.6); font-family: var(--font);
+        animation: quizSlideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+        scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+      }
+      .quiz-panel::-webkit-scrollbar { width: 6px; }
+      .quiz-panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
       
-      .quiz-score{font-size:2.4rem;font-weight:800;line-height:1;color:var(--text);letter-spacing:-.02em}
-      .quiz-pct{color:var(--accent);font-size:1rem;font-weight:600;margin:6px 0 12px}
-      .quiz-missed{padding-left:20px;margin:8px 0 14px;color:var(--text)}
-      .quiz-missed li{margin:4px 0;font-size:.88rem}
-      .quiz-missed li::marker{color:var(--warning)}
-      .quiz-panel details summary{list-style:none;cursor:pointer}
-      .quiz-panel details summary::-webkit-details-marker{display:none}
-      .quiz-panel details summary::before{content:'▸ ';color:var(--muted)}
-      .quiz-panel details[open] summary::before{content:'▾ ';color:var(--accent)}
-      .quiz-panel .quiz-discuss-btn{background:transparent;border:1px solid var(--border);color:var(--muted);padding:6px 12px;border-radius:8px;font-size:.78rem;font-weight:500;cursor:pointer;font-family:var(--font);transition:all .15s ease}
-      .quiz-panel .quiz-discuss-btn:hover{border-color:var(--accent);color:var(--accent)}
-      @media (max-width:480px){.quiz-panel{padding:18px;border-radius:14px}.quiz-stem{font-size:.92rem}.quiz-option{padding:11px 13px;font-size:.86rem}.quiz-score{font-size:2rem}}
+      .quiz-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 14px; }
+      .quiz-title { font-size: 1.15rem; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
+      .quiz-close { background: rgba(255,255,255,0.05); border: none; color: var(--muted); font-size: 1.4rem; cursor: pointer; padding: 4px 12px; line-height: 1; border-radius: 8px; transition: all .2s ease; }
+      .quiz-close:hover { background: rgba(255,85,85,0.15); color: var(--danger); }
+      
+      .quiz-progress { font-size: 0.8rem; color: var(--muted); margin-bottom: 16px; display: flex; justify-content: space-between; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+      .quiz-stem { font-size: 1.05rem; line-height: 1.65; margin: 16px 0 20px; color: var(--text); font-weight: 500; }
+      
+      .quiz-options { display: flex; flex-direction: column; gap: 10px; }
+      .quiz-option {
+        display: flex; align-items: flex-start; gap: 14px; padding: 14px 18px;
+        background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px;
+        color: var(--text); text-align: left; font-size: 0.95rem; cursor: pointer;
+        transition: all 0.2s ease; font-family: var(--font); line-height: 1.5;
+      }
+      .quiz-option:hover:not(:disabled) { background: rgba(255,255,255,0.06); border-color: rgba(0,196,140,0.5); transform: translateY(-1px); }
+      .quiz-option.correct { background: rgba(0,196,140,0.12); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+      .quiz-option.wrong { background: rgba(255,85,85,0.12); border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger) inset; }
+      .quiz-option.dim { opacity: 0.4; pointer-events: none; }
+      
+      .opt-letter { font-weight: 800; min-width: 18px; color: var(--accent); flex-shrink: 0; font-size: 1rem; }
+      .quiz-option.wrong .opt-letter { color: var(--danger); }
+      .opt-text { flex: 1; word-break: break-word; }
+      
+      .quiz-feedback { margin-top: 18px; padding: 16px; background: rgba(255,255,255,0.03); border-radius: 12px; border: 1px solid rgba(255,255,255,0.08); animation: quizFadeIn 0.3s ease; }
+      .quiz-feedback.hidden { display: none; }
+      .fb-title { font-weight: 800; margin-bottom: 10px; font-size: 1.05rem; }
+      .fb-title.ok { color: var(--accent); }
+      .fb-title.bad { color: var(--danger); }
+      .fb-why, .fb-misconception { margin: 8px 0; line-height: 1.6; font-size: 0.9rem; color: var(--text); }
+      .fb-misconception { color: var(--warning); background: rgba(251, 191, 36, 0.1); padding: 10px; border-radius: 8px; border-left: 3px solid var(--warning); }
+      
+      .quiz-actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 22px; flex-wrap: wrap; }
+      .quiz-config label { display: block; margin-bottom: 16px; font-size: 0.85rem; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
+      .quiz-config input, .quiz-config select {
+        display: block; width: 100%; margin-top: 8px; padding: 12px 14px;
+        background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1);
+        border-radius: 10px; color: var(--text); font-size: 0.95rem; font-family: var(--font); transition: all 0.2s ease;
+      }
+      .quiz-config input:focus, .quiz-config select:focus { outline: none; border-color: var(--accent); background: rgba(0,196,140,0.05); }
+      
+      .quiz-score { font-size: 3rem; font-weight: 800; line-height: 1; color: var(--text); letter-spacing: -0.03em; margin-bottom: 4px; }
+      .quiz-pct { color: var(--accent); font-size: 1.2rem; font-weight: 700; margin: 0 0 16px; }
+      .quiz-missed { padding-left: 20px; margin: 10px 0 16px; color: var(--text); }
+      .quiz-missed li { margin: 6px 0; font-size: 0.9rem; }
+      .quiz-missed li::marker { color: var(--warning); }
+      
+      .quiz-panel details summary { list-style: none; cursor: pointer; }
+      .quiz-panel details summary::-webkit-details-marker { display: none; }
+      .quiz-panel details summary::before { content: '▸ '; color: var(--muted); }
+      .quiz-panel details[open] summary::before { content: '▾ '; color: var(--accent); }
+      
+      .quiz-panel .quiz-discuss-btn {
+        background: transparent; border: 1px solid var(--border); color: var(--muted);
+        padding: 8px 14px; border-radius: 8px; font-size: 0.8rem; font-weight: 600;
+        cursor: pointer; font-family: var(--font); transition: all .2s ease;
+      }
+      .quiz-panel .quiz-discuss-btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(0,196,140,0.05); }
+      
+      @media (max-width: 480px) {
+        .quiz-panel { padding: 20px; border-radius: 16px; max-height: 95dvh; }
+        .quiz-stem { font-size: 1rem; }
+        .quiz-option { padding: 12px 14px; font-size: 0.9rem; }
+        .quiz-score { font-size: 2.5rem; }
+      }
     `;
     document.head.appendChild(style);
   }
@@ -188,37 +213,19 @@ Rules:
     quiz.root = m; quiz.body = m.querySelector('#quizBody');
     m.querySelector('#quizClose').onclick = closeQuiz;
     m.addEventListener('click', e => { if (e.target === m) closeQuiz(); });
-
-    /* ① Permanent delegated dropdown closer — added ONCE here. */
-    m.addEventListener('click', e => {
-      if (!e.target.closest('.custom-select-wrapper')) {
-        quiz.body.querySelectorAll('.custom-select-options').forEach(el => el.classList.add('hidden'));
-      }
-    });
   }
 
   function renderInline(md) {
     try {
-      let text = String(md);
-      const svgs = [];
-      // Extract SVG blocks so marked doesn't wrap them in <pre><code>
-      text = text.replace(/```(?:svg|xml)\s*([\s\S]*?)```/gi, (m, code) => {
-        svgs.push(code);
-        return `%%SVG${svgs.length - 1}%%`;
-      });
-
-      const { html, stash } = App.renderMarkdownWithMath(text);
-      let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['span', 'svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan', 'ellipse', 'defs', 'marker', 'polyline'], ADD_ATTR: ['class', 'viewBox', 'x', 'y', 'rx', 'ry', 'cx', 'cy', 'r', 'd', 'fill', 'stroke', 'stroke-width', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'text-anchor', 'font-size', 'font-family', 'dominant-baseline'] }) : App.esc(text);
-      
-      safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
-      safe = safe.replace(/%%SVG(\d+)%%/g, (_, i) => `<div class="svg-diagram-wrapper">${svgs[+i]}</div>`);
-      return safe;
+      const { html, stash } = App.renderMarkdownWithMath(md);
+      let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['span'], ADD_ATTR: ['class'] }) : App.esc(md);
+      return safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
     } catch { return App.esc(md); }
   }
 
   async function openQuiz(opts = {}) {
     buildModal();
-    quiz.state = { status: 'config', opts: { topic: opts.topic || '', count: 10, difficulty: 'medium', syllabus: '', level: 'secondary', concepts: opts.concepts || [] }, questions: [], answers: [], current: 0, score: 0, currentAnswer: null, startedAt: 0 };
+    quiz.state = { status: 'config', opts: { topic: opts.topic || '', count: 10, difficulty: 'medium', syllabus: '', concepts: opts.concepts || [] }, questions: [], answers: [], current: 0, score: 0, currentAnswer: null, startedAt: 0 };
     quiz.root.classList.remove('hidden');
     render();
   }
@@ -235,88 +242,26 @@ Rules:
 
   function renderConfig() {
     const s = quiz.state;
-    
-    // Helper to build custom selects
-    const buildSelect = (id, options, currentValue) => {
-      return `
-        <div class="custom-select-wrapper" data-id="${id}" data-value="${currentValue}">
-          <button type="button" class="custom-select-trigger" id="${id}Trigger">${options.find(o => o.value === currentValue)?.label || options[0].label}</button>
-          <div class="custom-select-options hidden" id="${id}Options">
-            ${options.map(o => `<button type="button" class="custom-select-option ${o.value === currentValue ? 'selected' : ''}" data-value="${o.value}">${o.label}</button>`).join('')}
-          </div>
-        </div>
-      `;
-    };
-
     quiz.body.innerHTML = `
       <div class="quiz-config">
         <label>Topic<input id="quizTopic" placeholder="e.g. Quadratic equations" value="${App.esc(s.opts.topic || '')}"></label>
         <label>Number of questions
-          ${buildSelect('quizCount', [
-            { value: '5', label: '5 — quick' },
-            { value: '10', label: '10 — standard' },
-            { value: '15', label: '15 — deep' }
-          ], String(s.opts.count))}
-        </label>
+          <select id="quizCount"><option value="5">5 — quick</option><option value="10" selected>10 — standard</option><option value="15">15 — deep</option></select></label>
         <label>Difficulty
-          ${buildSelect('quizDifficulty', [
-            { value: 'easy', label: 'Easy — foundations' },
-            { value: 'medium', label: 'Medium — exam-style' },
-            { value: 'hard', label: 'Hard — challenge' }
-          ], s.opts.difficulty)}
-        </label>
-        <label>Student Level
-          ${buildSelect('quizLevel', [
-            { value: 'secondary', label: 'Secondary School' },
-            { value: 'university', label: 'University' },
-            { value: 'technical', label: 'Technical / Vocational' }
-          ], s.opts.level)}
-        </label>
+          <select id="quizDifficulty"><option value="easy">Easy — foundations</option><option value="medium" selected>Medium — exam-style</option><option value="hard">Hard — challenge</option></select></label>
         <label>Syllabus (optional)
-          ${buildSelect('quizSyllabus', [
-            { value: '', label: 'General' },
-            { value: 'UNEB (Uganda)', label: 'UNEB (Uganda) — Past Papers' },
-            { value: 'Cambridge IGCSE', label: 'Cambridge IGCSE' },
-            { value: 'IB', label: 'IB' },
-            { value: 'KCSE (Kenya)', label: 'KCSE (Kenya)' },
-            { value: 'WAEC', label: 'WAEC' },
-            { value: 'SAT', label: 'SAT' }
-          ], s.opts.syllabus)}
-        </label>
+          <select id="quizSyllabus"><option value="">General</option><option value="UNEB (Uganda)">UNEB (Uganda)</option><option value="Cambridge IGCSE">Cambridge IGCSE</option><option value="IB">IB</option><option value="KCSE (Kenya)">KCSE (Kenya)</option><option value="WAEC">WAEC</option><option value="SAT">SAT</option></select></label>
         <div class="quiz-actions"><button class="modal-btn cancel-btn" id="quizCancel">Cancel</button><button class="modal-btn confirm-btn" id="quizStart">Start quiz</button></div>
       </div>`;
-
-    // Wire up custom selects
-    quiz.body.querySelectorAll('.custom-select-wrapper').forEach(wrapper => {
-      const trigger = wrapper.querySelector('.custom-select-trigger');
-      const options = wrapper.querySelector('.custom-select-options');
-      
-      trigger.onclick = (e) => {
-        e.stopPropagation();
-        quiz.body.querySelectorAll('.custom-select-options').forEach(el => { if(el !== options) el.classList.add('hidden'); });
-        options.classList.toggle('hidden');
-      };
-
-      options.querySelectorAll('.custom-select-option').forEach(opt => {
-        opt.onclick = (e) => {
-          e.stopPropagation();
-          trigger.textContent = opt.textContent;
-          options.querySelectorAll('.custom-select-option').forEach(o => o.classList.remove('selected'));
-          opt.classList.add('selected');
-          options.classList.add('hidden');
-          wrapper.dataset.value = opt.dataset.value;
-        };
-      });
-    });
-
+    quiz.body.querySelector('#quizCount').value = String(s.opts.count);
+    quiz.body.querySelector('#quizDifficulty').value = s.opts.difficulty;
+    if (s.opts.syllabus) quiz.body.querySelector('#quizSyllabus').value = s.opts.syllabus;
     quiz.body.querySelector('#quizCancel').onclick = closeQuiz;
     quiz.body.querySelector('#quizStart').onclick = () => {
       s.opts.topic = quiz.body.querySelector('#quizTopic').value.trim();
-      s.opts.count = parseInt(quiz.body.querySelector('[data-id="quizCount"]').dataset.value || '10', 10);
-      s.opts.difficulty = quiz.body.querySelector('[data-id="quizDifficulty"]').dataset.value || 'medium';
-      s.opts.level = quiz.body.querySelector('[data-id="quizLevel"]').dataset.value || 'secondary';
-      s.opts.syllabus = quiz.body.querySelector('[data-id="quizSyllabus"]').dataset.value || '';
-      
+      s.opts.count = parseInt(quiz.body.querySelector('#quizCount').value, 10) || 10;
+      s.opts.difficulty = quiz.body.querySelector('#quizDifficulty').value;
+      s.opts.syllabus = quiz.body.querySelector('#quizSyllabus').value;
       if (!s.opts.topic && !s.opts.concepts?.length) { App.showToast('Please enter a topic', 'error'); return; }
       generate();
     };
@@ -330,14 +275,15 @@ Rules:
     const s = quiz.state;
     s.status = 'loading'; render();
     const conceptsList = s.opts.concepts?.length ? `Weak concepts: ${s.opts.concepts.join(', ')}` : '';
+    const currentYear = new Date().getFullYear();
+    
     const userPrompt = `Topic: ${s.opts.topic || 'recent study'}
 Count: ${s.opts.count}
 Difficulty: ${s.opts.difficulty}
-Level: ${s.opts.level}
-${s.opts.syllabus ? `Syllabus: ${s.opts.syllabus} — Generate questions that mirror actual past papers from this syllabus (from previous years up to the present date). Match its terminology and notation exactly.` : ''}
+${s.opts.syllabus ? `Syllabus: ${s.opts.syllabus} — You MUST pull questions directly from actual ${s.opts.syllabus} past papers from 2015 up to ${currentYear}. Use exact exam terminology and formats.` : ''}
 ${conceptsList}
 
-Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|medium|hard","stem":"question text (markdown ok, $math$ ok, if a diagram is needed include a realistic \`\`\`svg block)","options":["A) ...","B) ...","C) ...","D) ..."],"correct":"A|B|C|D","why":"2-4 sentence step-by-step explanation of the correct answer","misconception":"why the most tempting wrong answer looks right"}]}`;
+Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|medium|hard","stem":"question text (markdown ok, $math$ ok)","options":["A) ...","B) ...","C) ...","D) ..."],"correct":"A|B|C|D","why":"2-4 sentence step-by-step explanation of the correct answer","misconception":"why the most tempting wrong answer looks right"}]}`;
     try {
       const { text } = await App.callProvider(App.settings.activeModel, QUIZ_SYSTEM, userPrompt, null, 1, 4096, true);
       const data = parseJSON(text);
@@ -387,7 +333,7 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     });
     const fb = quiz.body.querySelector('#quizFeedback');
     fb.classList.remove('hidden');
-    fb.innerHTML = `<div class="fb-title ${correct ? 'ok' : 'bad'}">${correct ? '✓ Correct' : '✗ Not quite'}</div><div class="fb-why"><strong>Why:</strong> ${renderInline(q.why || '')}</div>${!correct && q.misconception ? `<div class="fb-misconception"><strong>Why "${letter}" is tempting:</strong> ${renderInline(q.misconception)}</div>` : ''}<div class="fb-actions"><button class="quiz-discuss-btn" id="quizDiscuss">Discuss in chat</button></div>`;
+ fb.innerHTML = `<div class="fb-title ${correct ? 'ok' : 'bad'}">${correct ? '✓ Correct' : '✗ Not quite'}</div><div class="fb-why"><strong>Why:</strong> ${renderInline(q.why || '')}</div>${!correct && q.misconception ? `<div class="fb-misconception"><strong>Why "${letter}" is tempting:</strong> ${renderInline(q.misconception)}</div>` : ''}<div class="fb-actions"><button class="quiz-discuss-btn" id="quizDiscuss">Discuss in chat</button></div>`;
     fb.querySelector('#quizDiscuss').onclick = () => {
       closeQuiz();
       App.handleQuery(`I just answered "${letter}" but the correct answer is "${q.correct}" for: "${q.stem}". Explain why my choice was wrong and what I should have noticed.`);
@@ -421,13 +367,8 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     const missed = s.answers.filter(a => !a.correct);
     const missedConcepts = [...new Set(missed.map(a => a.concept).filter(Boolean))];
     const verdict = pct >= 80 ? "Excellent — that concept is solid." : pct >= 50 ? "Decent. Review the missed ones." : "Needs work. Let's drill the basics.";
-    
-    // Accurate Date & Time
-    const dateStr = new Date().toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-
     quiz.body.innerHTML = `
       <div class="quiz-results">
-        <div style="font-size:0.8rem;color:var(--muted);margin-bottom:8px">Completed: ${dateStr}</div>
         <div class="quiz-score">${s.score}/${total}</div>
         <div class="quiz-pct">${pct}%</div>
         <p style="color:#bbb">${App.esc(verdict)}</p>
@@ -443,7 +384,7 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     quiz.body.querySelector('#quizNew').onclick = () => { quiz.state = { ...s, status: 'config', questions: [], answers: [], current: 0, score: 0, currentAnswer: null, opts: { ...s.opts, concepts: [] } }; render(); };
     const rev = quiz.body.querySelector('#quizReview');
     if (rev) rev.onclick = () => { quiz.state = { ...s, status: 'config', questions: [], answers: [], current: 0, score: 0, currentAnswer: null, opts: { ...s.opts, topic: `Review: ${missedConcepts.slice(0, 3).join(', ')}`, concepts: missedConcepts, count: Math.min(missedConcepts.length * 2, 10) } }; render(); };
-    App.addMessage('assistant', `**Quiz complete — ${s.score}/${total} (${pct}%)**\n_Finished on ${dateStr}_\n\n${missedConcepts.length ? `Missed: ${missedConcepts.map(c => `\`${c}\``).join(', ')}\n\n_I've added these to your review queue._` : '_Nothing missed. Excellent work._'}`, { hideCopy: true });
+    App.addMessage('assistant', `**Quiz complete — ${s.score}/${total} (${pct}%)**\n\n${missedConcepts.length ? `Missed: ${missedConcepts.map(c => `\`${c}\``).join(', ')}\n\n_I've added these to your review queue._` : '_Nothing missed. Excellent work._'}`, { hideCopy: true });
     App.pushHistory('assistant', `Took a ${total}-question quiz on ${s.opts.topic}: ${s.score}/${total}.`);
   }
 
@@ -458,16 +399,12 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     const totalAttempts = mastery.reduce((s, m) => s + (m.attempts || 0), 0);
     const totalCorrect = mastery.reduce((s, m) => s + (m.correct || 0), 0);
     const accuracy = totalAttempts ? Math.round((totalCorrect / totalAttempts) * 100) : 0;
-    
     quiz.body.innerHTML = `
       <div style="margin-bottom:16px"><div style="font-size:1.6rem;font-weight:800">Your progress</div><div style="color:#888;font-size:.9rem">${mastery.length} concepts tracked · ${accuracy}% overall accuracy</div></div>
       ${due.length ? `<div style="background:rgba(99,102,241,.15);border:1px solid rgba(99,102,241,.4);border-radius:10px;padding:14px;margin-bottom:14px"><strong>${due.length} card${due.length === 1 ? '' : 's'} due for review</strong><div style="margin-top:8px"><button class="modal-btn confirm-btn" id="startReview">Start review</button></div></div>` : ''}
       ${strong.length ? `<h3 style="font-size:.95rem;margin:14px 0 8px">Strong</h3><ul style="padding-left:20px;margin:0 0 12px">${strong.map(m => `<li style="margin:3px 0">${App.esc(m.concept)} — <span style="color:#34d399">${m.level}%</span></li>`).join('')}</ul>` : ''}
       ${weak.length ? `<h3 style="font-size:.95rem;margin:14px 0 8px">Needs work</h3><ul style="padding-left:20px;margin:0 0 12px">${weak.map(m => `<li style="margin:3px 0">${App.esc(m.concept)} — <span style="color:#fbbf24">${m.level}%</span></li>`).join('')}</ul>` : ''}
-      ${sessions.length ? `<h3 style="font-size:.95rem;margin:14px 0 8px">Recent quizzes</h3><ul style="padding-left:20px;margin:0 0 12px">${sessions.map(x => {
-        const dateStr = new Date(x.ts).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-        return `<li style="margin:3px 0;font-size:.88rem">${App.esc(x.topic || 'Quiz')} — <strong>${x.score}/${x.total}</strong> <span style="color:#888">(${dateStr})</span></li>`;
-      }).join('')}</ul>` : ''}
+      ${sessions.length ? `<h3 style="font-size:.95rem;margin:14px 0 8px">Recent quizzes</h3><ul style="padding-left:20px;margin:0 0 12px">${sessions.map(x => `<li style="margin:3px 0;font-size:.88rem">${App.esc(x.topic || 'Quiz')} — <strong>${x.score}/${x.total}</strong> <span style="color:#888">(${new Date(x.ts).toLocaleDateString()})</span></li>`).join('')}</ul>` : ''}
       <div class="quiz-actions"><button class="modal-btn cancel-btn" id="progressClose">Close</button><button class="modal-btn confirm-btn" id="progressNewQuiz">New quiz</button></div>`;
     quiz.body.querySelector('#progressClose').onclick = closeQuiz;
     quiz.body.querySelector('#progressNewQuiz').onclick = () => openQuiz({});
@@ -537,8 +474,8 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     prog.onclick = () => openProgress();
     anchor.parentNode.insertBefore(prog, anchor);
   }
-
-  /* ── Export (PDF / Word) ── */
+  
+  /* ── Export (PDF / Word) — moved here from app.js ── */
   const PDF_CSS = `.pdf-wrap{width:210mm;padding:14mm 16mm;background:#fff;color:#000;font:10.5pt/1.55 Arial,sans-serif}.pdf-wrap *{color:#000!important;-webkit-text-fill-color:#000!important;box-sizing:border-box}.pdf-wrap h1{font-size:19pt;font-weight:800;margin:0 0 10pt;padding-bottom:6pt;border-bottom:2px solid #000;page-break-after:avoid}.pdf-wrap h2{font-size:14.5pt;font-weight:700;margin:16pt 0 8pt;padding-bottom:4pt;border-bottom:1px solid #444;page-break-after:avoid}.pdf-wrap h3{font-size:12pt;font-weight:700;margin:12pt 0 6pt;page-break-after:avoid}.pdf-wrap p{margin:6pt 0;orphans:3;widows:3}.pdf-wrap ul,.pdf-wrap ol{padding-left:22pt;margin:8pt 0}.pdf-wrap li{margin:3pt 0;line-height:1.55}.pdf-wrap blockquote{border-left:3px solid #000;margin:10pt 0;padding:6pt 12pt;background:#f5f5f5;font-style:italic}.pdf-wrap code{background:#f0f0f0;padding:1pt 5pt;border-radius:3pt;font-family:'Courier New',monospace;font-size:9.5pt;border:1px solid #ddd}.pdf-wrap pre{background:#f5f5f5;border:1px solid #ddd;border-radius:4pt;padding:8pt 10pt;margin:8pt 0;overflow-x:auto;page-break-inside:avoid}.pdf-wrap pre code{background:transparent;border:none;padding:0;font-size:9pt;white-space:pre-wrap;word-wrap:break-word}.pdf-wrap table{width:100%;table-layout:fixed;border-collapse:collapse;margin:10pt 0;font-size:9.5pt}.pdf-wrap th,.pdf-wrap td{border:1px solid #333;padding:6pt 8pt;text-align:left;vertical-align:top;word-break:break-word;overflow-wrap:break-word}.pdf-wrap th{background:#e8e8e8!important;font-weight:700;font-size:9pt}.pdf-wrap img{max-width:100%!important;height:auto!important;display:block;margin:10pt auto}.pdf-wrap .katex{color:#000!important;font-size:1em!important}`;
 
   async function ensureExportDeps() {
@@ -561,7 +498,7 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
 
   async function fetchChartDataURI(config, timeoutMs = 6000) {
     try {
-      const url = 'https://quickchart.io/chart?w=800&h=400&bkg=white&c=' + encodeURIComponent(JSON.stringify(config));
+      const url = 'https://quickchart.io/chart?w=800&h=400&c=' + encodeURIComponent(JSON.stringify(config));
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), timeoutMs);
       const res = await fetch(url, { signal: ctrl.signal });
@@ -608,7 +545,7 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     body.innerHTML = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
     const imgs = [];
     body.querySelectorAll('pre code.language-quickchart').forEach(b => {
-      try { const cfg = JSON.parse(b.textContent.trim()); const img = document.createElement('img'); img.src = 'https://quickchart.io/chart?w=800&h=400&bkg=white&c=' + encodeURIComponent(JSON.stringify(cfg)); img.crossOrigin = 'anonymous'; imgs.push(new Promise(r => { img.onload = r; img.onerror = r; })); b.parentElement.replaceWith(img); } catch {}
+      try { const cfg = JSON.parse(b.textContent.trim()); const img = document.createElement('img'); img.src = 'https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(cfg)); img.crossOrigin = 'anonymous'; imgs.push(new Promise(r => { img.onload = r; img.onerror = r; })); b.parentElement.replaceWith(img); } catch {}
     });
     body.querySelectorAll('code.language-mermaid').forEach(block => {
       const pre = block.parentElement;
@@ -650,8 +587,8 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
           const uri = await fetchChartDataURI(cfg);
           const img = document.createElement('img');
           img.alt = 'Chart';
-          img.style.cssText = 'max-width:100%;display:block;margin:10pt auto;background:#fff;padding:10px;';
-          img.src = uri || ('https://quickchart.io/chart?w=800&h=400&bkg=white&c=' + encodeURIComponent(JSON.stringify(cfg)));
+          img.style.cssText = 'max-width:100%;display:block;margin:10pt auto;';
+          img.src = uri || ('https://quickchart.io/chart?c=' + encodeURIComponent(JSON.stringify(cfg)));
           block.parentElement.replaceWith(img);
         } catch {}
       }
