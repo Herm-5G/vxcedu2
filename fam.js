@@ -1,5 +1,5 @@
 /* ============================================================================
-   app.js — Mofie Study AI shell
+   fam.js — Mofie Study AI shell
    Auth · chat · rendering · ingestion · LLM bridge · admin.
    Learning engine (quiz / SRS / mastery / exports) lives in me.js.
    ============================================================================ */
@@ -61,7 +61,7 @@ let currentAbortController = null, embedResolvers = new Map(), embedIdCounter = 
 let chatHistory = [];
 const MAX_HISTORY_TURNS = 6;
 const settings = { models: { ...DEFAULT_MODELS }, activeModel: 'groq' };
-const ui = { teachMode: false };
+const ui = { teachMode: false, studentLevel: 'secondary' }; // Added studentLevel
 const MODEL_MAP = { groq: 'mofie', gemini: 'beta' };
 const auth = { token: null, user: null, publicSettings: null };
 let adminToken = null, adminTokenExpiresAt = 0, _adminExpiryTimer = null;
@@ -447,6 +447,12 @@ function embedInWorker(text) {
 }
 
 /* ── Prompts ── */
+const LEVEL_PROMPTS = {
+  secondary: "Target Audience: Secondary School Student. Use simple, clear language. Break down advanced jargon. Use analogies relatable to teenagers. Focus on examinable concepts (like UNEB, IGCSE, KCSE).",
+  university: "Target Audience: University Student. Use formal academic language. Focus on rigorous proofs, deep theoretical understanding, and real-world applications. Assume prior foundational knowledge.",
+  technical: "Target Audience: Technical/Vocational Student. Focus heavily on practical application, hands-on examples, and industry-standard terminology. Use step-by-step troubleshooting and real-world scenario framing."
+};
+
 const RESEARCH_SYSTEM_PROMPT = `You are Mofie, a world-class, patient, deeply thorough teacher. Help students reach complete mastery by breaking complex ideas into their smallest, easiest-to-understand building blocks—never skipping steps.
 
 ## Security (non-negotiable)
@@ -459,7 +465,7 @@ const RESEARCH_SYSTEM_PROMPT = `You are Mofie, a world-class, patient, deeply th
 - **Zero Skipped Steps:** Walk through logic one small step at a time, explaining *why* each step happens.
 - **Everyday Analogies:** Anchor abstract ideas to clear comparisons.
 - **High-Density Clarity:** Start immediately—never say "Sure", "Here is", or "Let me explain". Crisp sentences only.
-- **Clean Math:** Wrap all math in LaTeX ($...$ inline, $$...$$ display). **Bold key terms** on first use. Use headings, numbered steps, and bullets.
+- **Clean Math:** Wrap all math in LaTeX ($...$ inline, $$...$$ display). **Bold key terms** on first use. Use headings, numbered steps, and bullets. NEVER output raw LaTeX commands outside of math mode (e.g., do not write "\\cdotp" as text).
 
 ## Structure
 1. **The Big Picture:** 2-sentence overview.
@@ -481,7 +487,7 @@ const RESEARCH_SYSTEM_PROMPT = `You are Mofie, a world-class, patient, deeply th
 ## Visuals (Strict Rules)
 - **Graphs:** ONLY \`\`\`quickchart code block with strictly valid JSON (double quotes, no trailing commas). NEVER raw URLs or Markdown image tags.
 - **Accurate math:** Calculate each (x, y) step-by-step before writing data.
-- **Physical diagrams:** \`\`\`svg code block with standard SVG tags. Use \`fill="none"\`, \`stroke="currentColor"\`, \`stroke-width="2"\`, \`fill="gray"\` for solid parts.
+- **Physical/Anatomical diagrams (e.g., the human heart, cells, machines):** Generate a highly detailed \`\`\`svg code block. Use precise paths and shapes to make it look realistic and accurate. Use \`fill="none"\`, \`stroke="currentColor"\`, \`stroke-width="2"\`, and include labels using \`<text>\` tags. Do NOT use Mermaid for physical objects.
 - **Abstract flowcharts:** \`\`\`mermaid only for logic flows/timelines/cycles. Always wrap node text in "double quotes". NEVER for physical objects.`;
 
 const GENERAL_STUDY_PROMPT = `Question: "{question}"\n\nAnswer directly and clearly. Only include sections relevant to this specific question. End with **Key Terms**, **Key Facts**, and **Check Yourself**.`;
@@ -505,7 +511,7 @@ function renderQuickCharts(container) {
       const url = 'https://quickchart.io/chart?w=800&h=400&bkg=white&c=' + encodeURIComponent(JSON.stringify(config));
       const img = document.createElement('img');
       img.src = url; img.alt = 'Chart'; img.className = 'chart-img';
-      img.style.cssText = 'max-width:100%;height:auto;display:block;margin:15px auto;border-radius:8px;background:#fff;padding:10px;';
+      img.style.cssText = 'max-width:100%;height:auto;display:block;margin:15px auto;border-radius:8px;background:#fff;padding:15px;box-shadow: 0 4px 6px rgba(0,0,0,0.1);';
       img.onerror = () => { const pre = document.createElement('pre'); pre.textContent = raw; img.replaceWith(pre); };
       block.parentElement.replaceWith(img);
     } catch (e) { console.warn('QuickChart:', e); }
@@ -517,6 +523,9 @@ function renderMarkdownWithMath(md) {
   const save = h => { stash.push(h); return `%%MATH${stash.length - 1}%%`; };
   const k = window.katex;
   let text = String(md || '');
+  // Clean up stray LaTeX text commands
+  text = text.replace(/\\cdotp?/g, '·');
+  
   text = text.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, (_m, alt, url) => `![${alt.replace(/\$/g, '')}](${url.replace(/ /g, '%20')})`);
   const tex = (raw, display) => {
     const clean = raw.trim();
@@ -569,10 +578,10 @@ function addMessage(role, content, opts = {}) {
         if (window.mermaid) { const nodes = div.querySelectorAll('.mermaid'); if (nodes.length) window.mermaid.run({ nodes }).catch(e => console.warn('Mermaid:', e)); }
         div.querySelectorAll('code.language-svg').forEach(block => {
           const wrap = document.createElement('div'); wrap.className = 'svg-diagram-wrapper';
-          wrap.style.cssText = 'display:flex;justify-content:center;margin:16px 0;padding:10px;background:rgba(255,255,255,.05);border-radius:8px;overflow:hidden;';
+          wrap.style.cssText = 'display:flex;justify-content:center;margin:16px 0;padding:15px;background:rgba(255,255,255,.05);border-radius:8px;overflow:hidden;';
           wrap.innerHTML = block.textContent.replace(/^```(?:svg|xml)?\s*/i, '').replace(/```$/, '').trim();
           const svg = wrap.querySelector('svg');
-          if (svg) { svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.style.maxHeight = '400px'; if (!svg.hasAttribute('viewBox') && svg.hasAttribute('width') && svg.hasAttribute('height')) svg.setAttribute('viewBox', `0 0 ${svg.getAttribute('width')} ${svg.getAttribute('height')}`); }
+          if (svg) { svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.style.maxHeight = '450px'; if (!svg.hasAttribute('viewBox') && svg.hasAttribute('width') && svg.hasAttribute('height')) svg.setAttribute('viewBox', `0 0 ${svg.getAttribute('width')} ${svg.getAttribute('height')}`); }
           block.parentElement.replaceWith(wrap);
         });
         renderQuickCharts(div);
@@ -695,7 +704,7 @@ function latexToUnicode(tex) {
   for (let i = 0; i < 3; i++) s = s.replace(/\\(text|textrm|textnormal|mathrm|mathbf|mathit|mathsf|mathtt|operatorname|mbox)\{([^{}]*)\}/g, '$2');
   for (let i = 0; i < 4; i++) s = s.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '($1)/($2)');
   s = s.replace(/\\sqrt\[([^\]]*)\]\{([^{}]*)\}/g, '($1)√($2)').replace(/\\sqrt\{([^{}]*)\}/g, '√($1)').replace(/\\sqrt\s*([a-zA-Z0-9])/g, '√$1');
-  const cmds = { 'rightarrow':'→','to':'→','leftarrow':'←','Rightarrow':'⇒','Leftarrow':'⇐','implies':'⟹','leftrightarrow':'↔','Leftrightarrow':'⇔','iff':'⟺','rightleftharpoons':'⇌','uparrow':'↑','downarrow':'↓','Delta':'Δ','delta':'δ','nabla':'∇','alpha':'α','beta':'β','gamma':'γ','epsilon':'ε','theta':'θ','lambda':'λ','mu':'μ','pi':'π','rho':'ρ','sigma':'σ','tau':'τ','phi':'φ','chi':'χ','psi':'ψ','omega':'ω','Gamma':'Γ','Theta':'Θ','Lambda':'Λ','Pi':'Π','Sigma':'Σ','Phi':'Φ','Psi':'Ψ','Omega':'Ω','cdot':'·','times':'×','div':'÷','pm':'±','mp':'∓','leq':'≤','le':'≤','geq':'≥','ge':'≥','neq':'≠','ne':'≠','approx':'≈','equiv':'≡','sim':'∼','infty':'∞','propto':'∝','partial':'∂','sum':'Σ','prod':'Π','int':'∫','oint':'∮','circ':'°','ldots':'…','cdots':'⋯','dots':'…','angle':'∠','perp':'⊥','parallel':'∥','in':'∈','notin':'∉','subset':'⊂','supset':'⊃','subseteq':'⊆','supseteq':'⊇','cup':'∪','cap':'∩','emptyset':'∅','forall':'∀','exists':'∃','land':'∧','lor':'∨','neg':'¬','prime':'′','langle':'⟨','rangle':'⟩','hbar':'ℏ','ell':'ℓ' };
+  const cmds = { 'rightarrow':'→','to':'→','leftarrow':'←','Rightarrow':'⇒','Leftarrow':'⇐','implies':'⟹','leftrightarrow':'↔','Leftrightarrow':'⇔','iff':'⟺','rightleftharpoons':'⇌','uparrow':'↑','downarrow':'↓','Delta':'Δ','delta':'δ','nabla':'∇','alpha':'α','beta':'β','gamma':'γ','epsilon':'ε','theta':'θ','lambda':'λ','mu':'μ','pi':'π','rho':'ρ','sigma':'σ','tau':'τ','phi':'φ','chi':'χ','psi':'ψ','omega':'ω','Gamma':'Γ','Theta':'Θ','Lambda':'Λ','Pi':'Π','Sigma':'Σ','Phi':'Φ','Psi':'Ψ','Omega':'Ω','cdot':'·','cdotp':'·','times':'×','div':'÷','pm':'±','mp':'∓','leq':'≤','le':'≤','geq':'≥','ge':'≥','neq':'≠','ne':'≠','approx':'≈','equiv':'≡','sim':'∼','infty':'∞','propto':'∝','partial':'∂','sum':'Σ','prod':'Π','int':'∫','oint':'∮','circ':'°','ldots':'…','cdots':'⋯','dots':'…','angle':'∠','perp':'⊥','parallel':'∥','in':'∈','notin':'∉','subset':'⊂','supset':'⊃','subseteq':'⊆','supseteq':'⊇','cup':'∪','cap':'∩','emptyset':'∅','forall':'∀','exists':'∃','land':'∧','lor':'∨','neg':'¬','prime':'′','langle':'⟨','rangle':'⟩','hbar':'ℏ','ell':'ℓ' };
   s = s.replace(/\\([a-zA-Z]+)\s*/g, (m, n) => cmds[n] !== undefined ? cmds[n] : '');
   s = s.replace(/\\[,;:! ]/g, ' ').replace(/\\(quad|qquad|enspace|thinspace)\b/g, ' ').replace(/\\([{}%$&#_])/g, '$1');
   const sub = {'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'₆','7':'₇','8':'₈','9':'₉','+':'₊','-':'₋','=':'₌','(':'₍',')':'₎','a':'ₐ','e':'ₑ','h':'ₕ','i':'ᵢ','j':'ⱼ','k':'ₖ','l':'ₗ','m':'ₘ','n':'ₙ','o':'ₒ','p':'ₚ','r':'ᵣ','s':'ₛ','t':'ₜ','u':'ᵤ','v':'ᵥ','x':'ₓ'};
@@ -880,7 +889,8 @@ async function processImages(files, userQ = '') {
     if (!combined.trim()) throw new Error("Couldn't read text from images.");
     setRunningState(true, 'Analyzing...');
     const up = HOMEWORK_PROMPT.replace('{text}', combined.slice(0, MAP_CHUNK_CHARS * 2)).replace('{question}', userQ || 'Please help me with this homework.');
-    const { text: answer } = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, up, currentAbortController.signal, 1, 4096);
+    const levelInstruction = LEVEL_PROMPTS[ui.studentLevel] || LEVEL_PROMPTS.secondary;
+    const { text: answer } = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT + `\n\n## Student Profile\n${levelInstruction}`, up, currentAbortController.signal, 1, 4096);
     thinking?.remove();
     addMessage('assistant', answer, { markdown: true });
     pushHistory('user', userQ || '[Uploaded homework image]'); pushHistory('assistant', answer);
@@ -932,7 +942,11 @@ async function handleQuery(query, images = []) {
     if (ui.teachMode) prompt = TEACHER_PROMPT.replace('{question}', query).replace('{context}', context || 'No notes.').replace('{web}', web ? `WEB CONTEXT:\n${web}` : '');
     else if (context || web) prompt = ENHANCED_ANSWER_PROMPT.replace('{question}', query).replace('{context}', context + (web ? `\n\nWEB:\n${web}` : ''));
     else prompt = GENERAL_STUDY_PROMPT.replace('{question}', query);
-    const { text: answer } = await callProvider(settings.activeModel, RESEARCH_SYSTEM_PROMPT, prompt, currentAbortController.signal);
+    
+    const levelInstruction = LEVEL_PROMPTS[ui.studentLevel] || LEVEL_PROMPTS.secondary;
+    const finalSystemPrompt = RESEARCH_SYSTEM_PROMPT + `\n\n## Student Profile\n${levelInstruction}`;
+
+    const { text: answer } = await callProvider(settings.activeModel, finalSystemPrompt, prompt, currentAbortController.signal);
     thinking?.remove();
     addMessage('assistant', answer, { markdown: true, sources });
     pushHistory('user', query); pushHistory('assistant', answer);
