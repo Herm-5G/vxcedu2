@@ -911,7 +911,20 @@ async function handleQuery(query, images = []) {
   const hasImages = images.length > 0;
   query = validateQuery(query);
   if (!query && !hasImages) return;
+  if (currentAbortController) return; // prevent double-submit while busy
   if (!rateLimit(hasImages ? 'image' : 'ask')) return;
+
+  // Read-only intercepts (progress dashboard) don’t need a quota unit
+  if (!hasImages && /^(?:please\s+)?(?:show (?:my )?progress|my (?:progress|stats|weakness))$/i.test(query.trim())) {
+    window.ME?.openProgress?.();
+    return;
+  }
+  // "quiz me on X" still burns quota, so let ME decide later
+  if (!hasImages) {
+    // Peek if ME would intercept without consuming quota (only for progress, handled above)
+    // Quiz intercepts go through quota:
+  }
+
   const quota = await consumeQuota();
   if (!quota.allowed) { if (quota.paywall) showPaywall(quota.paywall); else if (quota.error) showToast(quota.error, 'error'); return; }
   if (hasImages) return processImages(images, query);
@@ -953,136 +966,282 @@ async function handleQuery(query, images = []) {
     window.ME?.onAnswer?.(query, answer).catch(() => {});
   } catch (e) {
     thinking?.remove();
-    if (e.name === 'AbortError') addMessage('assistant', '_Request cancelled._', { hideCopy: true });
+    if (e.name === 'AbortError') addMessage('assistant', '_Cancelled._', { hideCopy: true });
     else if (e.paywall) showPaywall(e.paywall);
     else addMessage('assistant', friendlyError(e), { hideCopy: true });
-  } finally { setRunningState(false); currentAbortController = null; }
-}
-
-/* ── File upload ── */
-async function handleFileUploads(files) {
-  if (!rateLimit('upload')) return;
-  if (!db) { showToast('Database not ready', 'error'); return; }
-  if (!files?.length) return;
-  if (files.length > SECURITY.MAX_FILES_PER_BATCH) { showToast(`Max ${SECURITY.MAX_FILES_PER_BATCH} per batch`, 'error'); return; }
-  setRunningState(true, 'Uploading...');
-  let ok = 0;
-  try {
-    for (const file of files) {
-      const v = validateFile(file);
-      if (!v.ok) { showToast(`${file.name}: ${v.error}`, 'error'); continue; }
-      if (v.kind === 'image') { selectedImages.push(file); continue; }
-      try {
-        const buf = await file.arrayBuffer();
-        const ext = String(file.name || '').split('.').pop().toLowerCase();
-        let out;
-        if (ext === 'pdf') out = await extractPdfText(buf);
-        else if (ext === 'docx') out = await extractDocxText(buf);
-        else if (ext === 'pptx') out = { text: await extractPptxText(buf), pages: 1 };
-        else if (ext === 'xlsx' || ext === 'xls') out = { text: await extractXlsxText(buf), pages: 1 };
-        else out = await extractTextFile(file);
-        if (!out.text?.trim()) { showToast(`${file.name}: no text found`, 'error'); continue; }
-        await addDocument(out.text, file.name, out.pages);
-        const chunks = await db.docs.where('source').equals(file.name).count();
-        await db.documents.put({ name: file.name, pages: out.pages, chunks, uploadedAt: Date.now() });
-        ok++;
-      } catch (e) { showToast(`${file.name}: ${e.message || 'failed'}`, 'error'); }
-    }
-  } finally { setRunningState(false); updateImagePreview(); await renderDocsPanel(); await updateDocCount(); }
-  if (ok) showToast(`${ok} file(s) ready`, 'success');
-}
-
-/* ── Events ── */
-function wireEvents() {
-  if (eventsWired) return; eventsWired = true;
-  let taps = 0, timer = null;
-  $('#logoTrigger')?.addEventListener('click', () => { taps++; clearTimeout(timer); timer = setTimeout(() => taps = 0, 800); if (taps >= 5) { taps = 0; openAdmin(); } });
-  $('#modelDropdownBtn')?.addEventListener('click', e => { e.stopPropagation(); $('#modelMenu')?.classList.toggle('hidden'); });
-  document.querySelectorAll('#modelMenu button').forEach(b => b.addEventListener('click', () => { settings.activeModel = b.dataset.model; updateModelUI(); $('#modelMenu')?.classList.add('hidden'); }));
-  document.addEventListener('click', () => $('#modelMenu')?.classList.add('hidden'));
-  $('#askBtn')?.addEventListener('click', () => {
-    if (currentAbortController) { currentAbortController.abort(); return; }
-    const input = $('#queryInput'), q = input?.value.trim() || '';
-    const imgs = selectedImages.slice();
-    if (!q && !imgs.length) return;
-    if (input) input.value = '';
-    handleQuery(q, imgs);
-  });
-  $('#queryInput')?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askBtn')?.click(); } });
-  $('#teachBtn')?.addEventListener('click', () => { ui.teachMode = !ui.teachMode; setTeachUI(); });
-  $('#clearBtn')?.addEventListener('click', () => { const chat = $('#chatWindow'); if (chat) chat.innerHTML = ''; $('#emptyState')?.classList.remove('hidden'); chatHistory = []; });
-  $('#wipeBtn')?.addEventListener('click', wipeData);
-  $('#fileInput')?.addEventListener('change', e => { const f = Array.from(e.target.files || []); e.target.value = ''; if (f.length) handleFileUploads(f); });
-  $('#imageInput')?.addEventListener('change', e => { const f = Array.from(e.target.files || []); e.target.value = ''; if (f.length) handleFileUploads(f); });
-  $('#upgradeBtn')?.addEventListener('click', () => showPaywall({ title: auth.publicSettings?.paywall_title || 'Upgrade to Premium', message: auth.publicSettings?.paywall_message || 'Unlimited questions, priority answers, offline notes.', instructions: auth.publicSettings?.payment_instructions || '' }));
-  $('#paywallLater')?.addEventListener('click', hidePaywall);
-  $('#paywallSubmit')?.addEventListener('click', submitPaymentRequest);
-  $('#adminCancel')?.addEventListener('click', () => $('#adminModal')?.classList.add('hidden'));
-  $('#adminLoginBtn')?.addEventListener('click', adminLogin);
-  $('#adminPassword')?.addEventListener('keydown', e => { if (e.key === 'Enter') adminLogin(); });
-  document.querySelectorAll('.admin-tab').forEach(t => t.addEventListener('click', () => loadAdminTab(t.dataset.tab)));
-  $('#docsPanel')?.addEventListener('click', e => {
-    const trigger = e.target.closest('.menu-trigger');
-    if (trigger) {
-      const menu = trigger.nextElementSibling;
-      document.querySelectorAll('#docsPanel .menu-content').forEach(m => { if (m !== menu) m.classList.add('hidden'); });
-      menu?.classList.toggle('hidden'); return;
-    }
-    const btn = e.target.closest('[data-action]');
-    if (btn) {
-      const action = btn.dataset.action, doc = btn.dataset.doc;
-      btn.closest('.menu-content')?.classList.add('hidden');
-      if (action === 'remove') return removeDoc(doc);
-      if (action === 'quiz') { window.ME?.openQuiz?.({ topic: doc }); return; }
-      const q = action === 'summary' ? `Summarize "${doc}" comprehensively with all key points.` : action === 'terms' ? `Extract and define all key terms from "${doc}".` : `Create a practice quiz from "${doc}" with an answer key.`;
-      handleQuery(q);
-    }
-  });
-  document.addEventListener('click', e => { if (!e.target.closest('#docsPanel')) document.querySelectorAll('#docsPanel .menu-content').forEach(m => m.classList.add('hidden')); });
-}
-
-/* ── DB & boot ── */
-async function initDB() {
-  if (!window.Dexie) throw new Error('Dexie not loaded');
-  db = new window.Dexie('mofie_study');
-  db.version(1).stores({ docs: '++id, source, page', documents: 'name, uploadedAt', settings: 'key' });
-  if (window.ME?.extendSchema) window.ME.extendSchema(db);
-  window.ME?.bind?.(db);
-}
-
-async function updateDocCount() {
-  const el = $('#docCount'); if (!el) return;
-  if (!db) { el.textContent = '0 chunks indexed'; return; }
-  try { const n = await db.docs.count(); el.textContent = `${n} chunk${n === 1 ? '' : 's'} indexed`; }
-  catch { el.textContent = '0 chunks indexed'; }
-}
-
-async function init() {
-  try {
-    await loadAllDeps();
-    await initDB();
-    const restored = await tryRestoreSession();
-    if (restored) enterApp();
-    else { $('#signinScreen')?.classList.remove('hidden'); await loadPublicSettings(); initGoogleSignIn(); }
-  } catch (e) {
-    console.error('init failed', e);
-    showToast('Failed to initialize. Please refresh.', 'error');
-    $('#signinScreen')?.classList.remove('hidden');
   } finally {
-    setTimeout(() => { const s = $('#splashScreen'); if (s) { s.classList.add('hidden'); s.setAttribute('aria-hidden', 'true'); } }, 600);
+    setRunningState(false);
+    currentAbortController = null;
   }
 }
 
-/* ── Public surface (for me.js) ── */
-window.App = {
-  callProvider, addMessage, showToast, esc, safeFetch, scrubProviders, friendlyError,
-  renderMarkdownWithMath, pushHistory, setRunningState, handleQuery, latexToUnicode,
-  get auth() { return auth; },
-  get settings() { return settings; },
-  get ui() { return ui; },
-  get db() { return db; },
-};
-window.renderMarkdownWithMath = renderMarkdownWithMath;
-window.handleQuery = handleQuery;
+/* ============================================================================
+   MISSING RUNTIME — wiring, upload, bootstrap, App namespace.
+   ============================================================================ */
 
-init();
+/* ── Doc counter (used by enterApp / wipeData) ── */
+async function updateDocCount() {
+  if (!db) return;
+  try {
+    const n = await db.documents.count();
+    const el = $('#docCount');
+    if (el) el.textContent = String(n);
+  } catch {}
+}
+
+/* ── Submit the chat box ── */
+async function submitQuery() {
+  const input = $('#queryInput');
+  if (!input) return;
+  const q = input.value.trim();
+  const imgs = selectedImages.slice();
+  if (!q && !imgs.length) return;
+  input.value = '';
+  selectedImages = [];
+  updateImagePreview();
+  setRunningState(true, 'Sending...');
+  try {
+    await handleQuery(q, imgs);
+  } finally {
+    // Only reset if handleQuery early-returned without setting up its own try/finally
+    if (!currentAbortController) setRunningState(false);
+  }
+}
+
+/* ── Handle document uploads (PDF/DOCX/PPTX/XLSX/TXT…) ── */
+async function handleDocUpload(e) {
+  const files = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (!files.length) return;
+  if (!db) { showToast('Database not ready', 'error'); return; }
+  if (!rateLimit('upload')) return;
+
+  for (const file of files.slice(0, SECURITY.MAX_FILES_PER_BATCH)) {
+    const v = validateFile(file);
+    if (!v.ok) { showToast(`${file.name}: ${v.error}`, 'error'); continue; }
+    if (v.kind === 'image') { selectedImages.push(file); updateImagePreview(); continue; }
+
+    addMessage('user', `Uploading ${file.name}…`);
+    const thinking = addMessage('assistant', '', { isThinking: true });
+    try {
+      const buf = await file.arrayBuffer();
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      let text = '', pages = 1;
+
+      if (ext === 'pdf')                        ({ text, pages } = await extractPdfText(buf));
+      else if (ext === 'docx')                  ({ text, pages } = await extractDocxText(buf));
+      else if (ext === 'pptx')                  { text = await extractPptxText(buf); }
+      else if (ext === 'xlsx' || ext === 'xls') { text = await extractXlsxText(buf); }
+      else if (['txt','md','json','html','xml','csv','rtf'].includes(ext)) {
+        ({ text, pages } = await extractTextFile(file));
+      } else throw new Error('Unsupported format');
+
+      if (!text.trim()) throw new Error('No extractable text');
+
+      const chunks = chunkText(text);
+      for (const chunk of chunks) {
+        const rec = { text: chunk, source: file.name, page: 1 };
+        const vector = await embedInWorker(chunk);
+        if (vector) rec.vector = vector;
+        await db.docs.add(rec);
+      }
+      await db.documents.put({ name: file.name, uploadedAt: Date.now(), pages, chunks: chunks.length });
+
+      thinking?.remove();
+      addMessage('assistant',
+        `**${file.name}** indexed — ${chunks.length} chunks / ${pages} page${pages === 1 ? '' : 's'}.\nAsk me anything about it, or tap **Quiz** to test yourself.`,
+        { hideCopy: true });
+      await renderDocsPanel();
+      await updateDocCount();
+    } catch (err) {
+      thinking?.remove();
+      addMessage('assistant', `**Could not process ${file.name}:** ${err.message || 'Unknown error'}`, { hideCopy: true });
+    }
+  }
+}
+
+/* ── Central event wiring ── */
+function addLevelSelector() {
+  if (document.getElementById('levelSelect')) return;
+  const anchor = document.getElementById('teachBtn')?.parentNode
+              || document.getElementById('modelBtn')?.parentNode
+              || document.getElementById('askBtn')?.parentNode;
+  if (!anchor) return;
+  const sel = document.createElement('select');
+  sel.id = 'levelSelect';
+  sel.title = 'Student level';
+  sel.className = 'level-select';
+  sel.style.cssText = 'padding:6px 10px;background:var(--surface-light);border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;font-size:.8rem;margin:0 4px;';
+  sel.innerHTML = `
+    <option value="secondary">Secondary</option>
+    <option value="university">University</option>
+    <option value="technical">Technical</option>`;
+  sel.value = ui.studentLevel;
+  sel.addEventListener('change', () => { ui.studentLevel = sel.value; });
+  anchor.appendChild(sel);
+}
+
+function wireEvents() {
+  if (eventsWired) return;
+  eventsWired = true;
+
+  // Chat input
+  const input = $('#queryInput');
+  if (input) {
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitQuery(); }
+    });
+    input.addEventListener('input', () => {
+      input.style.height = 'auto';
+      input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+    });
+  }
+
+  // Ask / stop
+  on('#askBtn', 'click', () => {
+    const ask = document.getElementById('askBtn');
+    if (ask?.classList.contains('stop-mode')) { currentAbortController?.abort(); return; }
+    submitQuery();
+  });
+
+  // Teach mode
+  on('#teachBtn', 'click', () => { ui.teachMode = !ui.teachMode; setTeachUI(); });
+
+  // Model menu
+  on('#modelBtn', 'click', e => { e.stopPropagation(); $('#modelMenu')?.classList.toggle('hidden'); });
+  document.querySelectorAll('#modelMenu button').forEach(b => {
+    b.onclick = () => { settings.activeModel = b.dataset.model; updateModelUI(); $('#modelMenu')?.classList.add('hidden'); };
+  });
+  document.addEventListener('click', () => $('#modelMenu')?.classList.add('hidden'));
+
+  // Image input
+  const imgInput = $('#imageInput');
+  if (imgInput) {
+    imgInput.addEventListener('change', e => {
+      const files = Array.from(e.target.files || []).filter(f => validateFile(f).ok);
+      if (selectedImages.length + files.length > SECURITY.MAX_FILES_PER_BATCH) {
+        showToast(`Max ${SECURITY.MAX_FILES_PER_BATCH} images at once`, 'error');
+        return;
+      }
+      selectedImages.push(...files);
+      updateImagePreview();
+      e.target.value = '';
+    });
+  }
+
+  // Document input (multiple ID/attr fallbacks — safe to skip if none exist)
+  const docInput = document.getElementById('docInput')
+                || document.getElementById('documentInput')
+                || document.querySelector('input[type="file"][accept*="pdf"], input[type="file"][accept*=".doc"]');
+  if (docInput && docInput.id !== 'imageInput') docInput.addEventListener('change', handleDocUpload);
+
+  // Toolbar actions
+  on('#wipeBtn', 'click', wipeData);
+  on('#upgradeBtn', 'click', () => showPaywall());
+
+  // Paywall
+  on('#paywallSubmitBtn', 'click', submitPaymentRequest);
+  on('#paywallCloseBtn', 'click', hidePaywall);
+
+  // Admin
+  on('#adminBtn', 'click', openAdmin);
+  on('#adminLoginBtn', 'click', adminLogin);
+  document.querySelectorAll('.admin-tab').forEach(t => {
+    t.onclick = () => loadAdminTab(t.dataset.tab);
+  });
+
+  // Docs panel — delegated menu handling
+  const docsPanel = $('#docsPanel');
+  if (docsPanel) {
+    docsPanel.addEventListener('click', async e => {
+      const trigger = e.target.closest('.menu-trigger');
+      if (trigger) {
+        e.stopPropagation();
+        const menu = trigger.nextElementSibling;
+        docsPanel.querySelectorAll('.menu-content').forEach(m => { if (m !== menu) m.classList.add('hidden'); });
+        menu?.classList.toggle('hidden');
+        return;
+      }
+      const btn = e.target.closest('[data-action]');
+      if (!btn) return;
+      docsPanel.querySelectorAll('.menu-content').forEach(m => m.classList.add('hidden'));
+      const { action, doc } = btn.dataset;
+      if (action === 'remove') { await removeDoc(doc); return; }
+      if (action === 'summary') handleQuery(`Give me a full summary of "${doc}", with the key terms and practice questions.`);
+      if (action === 'terms')   handleQuery(`List and explain the important key terms from "${doc}".`);
+      if (action === 'quiz')    window.ME?.openQuiz?.({ topic: doc });
+    });
+    document.addEventListener('click', () => {
+      docsPanel.querySelectorAll('.menu-content').forEach(m => m.classList.add('hidden'));
+    });
+  }
+
+  // Confirm modal buttons are wired by showConfirm() — nothing needed here.
+
+  // Student level selector
+  addLevelSelector();
+}
+
+/* ── App bootstrap ── */
+async function initApp() {
+  try { await loadAllDeps(); } catch (e) { console.warn('dep load:', e); }
+
+  if (window.Dexie) {
+    try {
+      db = new Dexie('mofie_study');
+      if (window.ME?.extendSchema) window.ME.extendSchema(db);
+      else {
+        db.version(2).stores({
+          docs: '++id, source, page', documents: 'name, uploadedAt', settings: 'key',
+          concepts: 'id, name, subject, difficulty',
+          mastery: '++id, concept, level, attempts, correct, updated',
+          cards: '++id, concept, front, back, due, interval, ease, reps',
+          mistakes: '++id, concept, question, wrongAnswer, correctAnswer, ts',
+          sessions: '++id, topic, ts, score, total, mode',
+          quizzes: '++id, ts, topic, score, total, data',
+        });
+      }
+      await db.open();
+      window.ME?.bind?.(db);
+    } catch (e) {
+      console.error('DB init:', e);
+      db = null;
+    }
+  }
+
+  const ok = await tryRestoreSession();
+  if (ok) enterApp();
+  else {
+    $('#signinScreen')?.classList.remove('hidden');
+    initGoogleSignIn();
+    await loadPublicSettings();
+  }
+}
+
+/* ── Expose App namespace so me.js can call back into the shell ── */
+window.App = Object.assign(window.App || {}, {
+  callProvider,
+  renderMarkdownWithMath,
+  latexToUnicode,
+  esc,
+  showToast,
+  addMessage,
+  pushHistory,
+  handleQuery,
+  sanitizeMermaidCode,
+  renderQuickCharts,
+  getCSRFToken,
+  safeFetch,
+  loadDep,
+  updateUserUI,
+});
+Object.defineProperties(window.App, {
+  settings: { get: () => settings },
+  ui:       { get: () => ui },
+  auth:     { get: () => auth },
+  db:       { get: () => db },
+});
+
+/* ── Kick off ── */
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initApp);
+else initApp();
