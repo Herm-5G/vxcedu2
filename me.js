@@ -274,16 +274,14 @@ Rules:
       { value: 'hard', label: 'Hard — challenge' }
     ];
 
-    const syllabusOptions = [
-      { value: '', label: 'General' },
-      { value: 'UNEB (Uganda)', label: 'UNEB (Uganda)' },
-      { value: 'Cambridge IGCSE', label: 'Cambridge IGCSE' },
-      { value: 'IB', label: 'IB' },
-      { value: 'KCSE (Kenya)', label: 'KCSE (Kenya)' },
-      { value: 'WAEC', label: 'WAEC' },
-      { value: 'SAT', label: 'SAT' }
-    ];
+   const countries     = App.COUNTRIES || {};
+const currentBoard  = countries[App.countryCode]?.board || 'UNEB';
 
+const syllabusOptions = [
+  { value: '', label: `Auto (${currentBoard})` },
+  Object.values(countries).map(c =>
+    ({ value: c.board, label: `${c.board} — ${c.name}` })),
+];
     quiz.body.innerHTML = `
       <div class="quiz-config">
         <label>Topic<input id="quizTopic" placeholder="e.g. Quadratic equations" value="${App.esc(s.opts.topic || '')}"></label>
@@ -366,34 +364,56 @@ Rules:
     quiz.body.innerHTML = `<div style="text-align:center;padding:32px 0"><div style="font-size:1.05rem;font-weight:600;margin-bottom:8px">Mofie is setting your questions…</div><div style="color:#888;font-size:.9rem">Tailored to your level and syllabus</div></div>`;
   }
 
-  async function generate() {
-    const s = quiz.state;
-    s.status = 'loading'; render();
-    const conceptsList = s.opts.concepts?.length ? `Weak concepts: ${s.opts.concepts.join(', ')}` : '';
-    const currentYear = new Date().getFullYear();
-    
-    const userPrompt = `Topic: ${s.opts.topic || 'recent study'}
+ async function generate() {
+  const s = quiz.state;
+  s.status = 'loading'; render();
+
+  const country = App.COUNTRIES?.[App.countryCode] ||
+                  { board: 'UNEB', name: 'Uganda', boardFull: 'Uganda National Examinations Board', since: 2010 };
+  const level   = App.LEVELS?.[App.educationLevel] || { label: 'O-Level', sub: 'S1–S4' };
+  const board   = s.opts.syllabus || country.board;
+  const yearNow = new Date().getFullYear();
+  const conceptsList = s.opts.concepts?.length
+    ? `Weak concepts: ${s.opts.concepts.join(', ')}` : '';
+
+  const enhancedSystem = QUIZ_SYSTEM + `\n\n## Active Syllabus Context (MANDATORY)
+- **Level:** ${level.label} — ${level.sub}
+- **Country:** ${country.name}
+- **Board:** ${board} (${country.boardFull || ''})
+- **Past-paper window:** ${country.since || 2010}–${yearNow}
+- ALL questions MUST be drawn from, or closely modelled on, real ${board} past papers.
+- Match ${board} question wording, mark allocation, and difficulty band for ${level.label}.`;
+
+  const userPrompt = `Topic: ${s.opts.topic || 'recent study'}
+Level: ${level.label}
 Count: ${s.opts.count}
 Difficulty: ${s.opts.difficulty}
-${s.opts.syllabus ? `Syllabus: ${s.opts.syllabus} — You MUST pull questions directly from actual ${s.opts.syllabus} past papers from 2015 up to ${currentYear}. Use exact exam terminology and formats.` : ''}
+Syllabus: ${board} — You MUST pull questions directly from actual ${board} past papers ${country.since || 2010}–${yearNow}. Use exact exam terminology and formats.
 ${conceptsList}
 
 Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|medium|hard","stem":"question text (markdown ok, $math$ ok)","options":["A) ...","B) ...","C) ...","D) ..."],"correct":"A|B|C|D","why":"2-4 sentence step-by-step explanation of the correct answer","misconception":"why the most tempting wrong answer looks right"}]}`;
-    try {
-      const { text } = await App.callProvider(App.settings.activeModel, QUIZ_SYSTEM, userPrompt, null, 1, 4096, true);
-      const data = parseJSON(text);
-      const qs = Array.isArray(data.questions) ? data.questions.filter(q => q.stem && Array.isArray(q.options) && q.options.length === 4 && /^[A-D]$/.test(q.correct)) : [];
-      if (!qs.length) throw new Error('AI returned no valid questions');
-      s.questions = qs.slice(0, s.opts.count);
-      s.current = 0; s.score = 0; s.answers = []; s.currentAnswer = null;
-      s.startedAt = now();
-      s.status = 'question'; render();
-    } catch (e) {
-      s.status = 'config'; render();
-      App.showToast('Could not generate quiz: ' + (e.message || 'try again'), 'error');
-    }
-  }
 
+  try {
+    const { text } = await App.callProvider(
+      App.settings.activeModel, enhancedSystem, userPrompt,
+      null, 1, 4096, true
+    );
+    const data = parseJSON(text);
+    const qs = Array.isArray(data.questions)
+      ? data.questions.filter(q =>
+          q.stem && Array.isArray(q.options) && q.options.length === 4 &&
+          /^[A-D]$/.test(q.correct))
+      : [];
+    if (!qs.length) throw new Error('AI returned no valid questions');
+    s.questions = qs.slice(0, s.opts.count);
+    s.current = 0; s.score = 0; s.answers = []; s.currentAnswer = null;
+    s.startedAt = now();
+    s.status = 'question'; render();
+  } catch (e) {
+    s.status = 'config'; render();
+    App.showToast('Could not generate quiz: ' + (e.message || 'try again'), 'error');
+  }
+}
   const stripPrefix = opt => String(opt).replace(/^[A-D][).]\s*/, '');
 
   function renderQuestion() {
