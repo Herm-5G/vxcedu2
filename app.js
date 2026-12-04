@@ -828,10 +828,11 @@ const RESEARCH_SYSTEM_PROMPT = `You are Mofie, an expert educational Study AI. G
 ## Visuals (Strict Rules)
 - **Data & Function Graphs:** ONLY use a \`\`\`quickchart code block containing strictly valid JSON (double quotes on all keys and strings, no trailing commas, no comments). NEVER write raw \`https://quickchart.io\` URLs or Markdown image tags \`![...](...)\`.
 - **Accurate Math in Graphs:** Before writing a \`quickchart\` JSON data array, calculate each $(x, y)$ coordinate step-by-step (especially negative numbers squared, e.g., $(-5)^2 = 25$) so the plotted curve is 100% mathematically accurate.
-- **Diagrams:** Only use \`\`\`mermaid when illustrating complex systems, biological/chemical cycles, or architectures (always wrap node text in "double quotes"). NEVER use Mermaid for simple step-by-step instructions or basic math plotting.
+- **Physical Objects & Schematics (SVG):** To draw devices, cross-sections, or structural diagrams (like a Gold Leaf Electroscope, circuits, or biology diagrams), you MUST use a \`\`\`svg code block. 
+  - Use standard SVG tags: \`<svg viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">\`.
+  - Use \`<rect>\`, \`<circle>\`, \`<line>\`, \`<path>\`, and \`<text>\` with \`fill="none"\`, \`stroke="currentColor"\`, and \`stroke-width="2"\` so it adapts perfectly to dark mode. Use \`fill="gray"\` for solid parts like metal.
+- **Abstract Flowcharts (Mermaid):** ONLY use \`\`\`mermaid for abstract logic flows, processes, timelines, or cycles (always wrap node text in "double quotes"). NEVER use Mermaid for physical objects or basic math plotting.
 `;
-
-
 const GENERAL_STUDY_PROMPT = `Question: "{question}"
 
 Answer directly and clearly. Only include sections relevant to this specific question. End with **Key Terms**, **Key Facts**, and **Check Yourself**.`;
@@ -950,6 +951,36 @@ function renderMarkdownWithMath(md) {
   return { html, stash };
 }
 
+function sanitizeMermaidCode(code) {
+  let clean = String(code || '').trim();
+  
+  // Fix square brackets [ ]
+  clean = clean.replace(/([a-zA-Z0-9_-]+)\s*\[([^\]]+)\]/g, (m, id, text) => {
+    const trimmed = text.trim();
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) return m;
+    const safeText = trimmed.replace(/"/g, "'").replace(/^'|'$/g, '');
+    return `${id}["${safeText}"]`;
+  });
+
+  // Fix curly brackets { }
+  clean = clean.replace(/([a-zA-Z0-9_-]+)\s*\{([^\}]+)\}/g, (m, id, text) => {
+    const trimmed = text.trim();
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) return m;
+    const safeText = trimmed.replace(/"/g, "'").replace(/^'|'$/g, '');
+    return `${id}{"${safeText}"}`;
+  });
+
+  // Fix parentheses ( )
+  clean = clean.replace(/([a-zA-Z0-9_-]+)\s*\(([^\)]+)\)/g, (m, id, text) => {
+    const trimmed = text.trim();
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) return m;
+    const safeText = trimmed.replace(/"/g, "'").replace(/^'|'$/g, '');
+    return `${id}("${safeText}")`;
+  });
+
+  return clean;
+}
+
 function addMessage(role, content, opts = {}) {
   $('#emptyState')?.classList.add('hidden');
   const chat = $('#chatWindow'); if (!chat) return;
@@ -966,24 +997,55 @@ function addMessage(role, content, opts = {}) {
         div.textContent = content;
       } else {
         const { html, stash } = renderMarkdownWithMath(content);
-        let safe = window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan'], ADD_ATTR: ['class', 'target'] });
+        
+        // Updated DOMPurify to allow SVG tags and attributes safely
+        let safe = window.DOMPurify.sanitize(html, { 
+            ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan', 'ellipse', 'defs', 'marker', 'polyline'], 
+            ADD_ATTR: ['class', 'target', 'xmlns', 'viewBox', 'x', 'y', 'rx', 'ry', 'cx', 'cy', 'r', 'd', 'fill', 'stroke', 'stroke-width', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'text-anchor', 'font-size', 'font-family', 'dominant-baseline'] 
+        });
+        
         safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
         div.innerHTML = safe;
-                div.querySelectorAll('code.language-mermaid').forEach(block => {
+        
+        // 1. Render Mermaid Flowcharts
+        div.querySelectorAll('code.language-mermaid').forEach(block => {
           const pre = block.parentElement;
           const mermaidDiv = document.createElement('div');
           mermaidDiv.className = 'mermaid';
-          mermaidDiv.textContent = block.textContent;
+          mermaidDiv.textContent = sanitizeMermaidCode(block.textContent);
           pre.replaceWith(mermaidDiv);
         });
+        
         if (window.mermaid) {
           const nodes = div.querySelectorAll('.mermaid');
           if (nodes.length) {
             window.mermaid.run({ nodes }).catch(err => console.warn('Mermaid render error:', err));
           }
         }
-        renderQuickCharts(div);
 
+        // 2. Render SVG Structural Diagrams
+        div.querySelectorAll('code.language-svg').forEach(block => {
+          const pre = block.parentElement;
+          const svgWrap = document.createElement('div');
+          svgWrap.className = 'svg-diagram-wrapper';
+          svgWrap.style.cssText = 'display: flex; justify-content: center; margin: 16px 0; padding: 10px; background: rgba(255,255,255,0.05); border-radius: 8px; overflow: hidden;';
+          
+          const rawSvg = block.textContent.replace(/^```(?:svg|xml)?\s*/i, '').replace(/```$/, '').trim();
+          svgWrap.innerHTML = rawSvg;
+          
+          const svgEl = svgWrap.querySelector('svg');
+          if (svgEl) {
+            svgEl.style.maxWidth = '100%';
+            svgEl.style.height = 'auto';
+            svgEl.style.maxHeight = '400px';
+            if (!svgEl.hasAttribute('viewBox') && svgEl.hasAttribute('width') && svgEl.hasAttribute('height')) {
+                svgEl.setAttribute('viewBox', `0 0 ${svgEl.getAttribute('width')} ${svgEl.getAttribute('height')}`);
+            }
+          }
+          pre.replaceWith(svgWrap);
+        });
+
+        renderQuickCharts(div);
         div.querySelectorAll('pre code').forEach(block => { if (window.hljs) window.hljs.highlightElement(block); });
       }
     } catch { div.textContent = content; }
