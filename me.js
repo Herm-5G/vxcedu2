@@ -240,33 +240,128 @@ Rules:
     else if (s.status === 'results') renderResults();
   }
 
-  function renderConfig() {
+   function renderConfig() {
     const s = quiz.state;
+    
+    // Helper to generate the custom select HTML
+    const makeCustomSelect = (id, options, currentValue) => {
+      const selectedOpt = options.find(o => o.value === currentValue) || options[0];
+      return `
+        <div class="custom-select-wrapper" id="${id}Wrapper">
+          <button type="button" class="custom-select-trigger" id="${id}Trigger">
+            ${selectedOpt.label}
+          </button>
+          <div class="custom-select-options hidden" id="${id}Options">
+            ${options.map(o => `
+              <button type="button" class="custom-select-option ${o.value === currentValue ? 'selected' : ''}" data-val="${o.value}">
+                ${o.label}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    };
+
+    const countOptions = [
+      { value: '5', label: '5 — quick' },
+      { value: '10', label: '10 — standard' },
+      { value: '15', label: '15 — deep' }
+    ];
+
+    const diffOptions = [
+      { value: 'easy', label: 'Easy — foundations' },
+      { value: 'medium', label: 'Medium — exam-style' },
+      { value: 'hard', label: 'Hard — challenge' }
+    ];
+
+    const syllabusOptions = [
+      { value: '', label: 'General' },
+      { value: 'UNEB (Uganda)', label: 'UNEB (Uganda)' },
+      { value: 'Cambridge IGCSE', label: 'Cambridge IGCSE' },
+      { value: 'IB', label: 'IB' },
+      { value: 'KCSE (Kenya)', label: 'KCSE (Kenya)' },
+      { value: 'WAEC', label: 'WAEC' },
+      { value: 'SAT', label: 'SAT' }
+    ];
+
     quiz.body.innerHTML = `
       <div class="quiz-config">
         <label>Topic<input id="quizTopic" placeholder="e.g. Quadratic equations" value="${App.esc(s.opts.topic || '')}"></label>
+        
         <label>Number of questions
-          <select id="quizCount"><option value="5">5 — quick</option><option value="10" selected>10 — standard</option><option value="15">15 — deep</option></select></label>
+          ${makeCustomSelect('quizCount', countOptions, String(s.opts.count))}
+        </label>
+        
         <label>Difficulty
-          <select id="quizDifficulty"><option value="easy">Easy — foundations</option><option value="medium" selected>Medium — exam-style</option><option value="hard">Hard — challenge</option></select></label>
+          ${makeCustomSelect('quizDifficulty', diffOptions, s.opts.difficulty)}
+        </label>
+        
         <label>Syllabus (optional)
-          <select id="quizSyllabus"><option value="">General</option><option value="UNEB (Uganda)">UNEB (Uganda)</option><option value="Cambridge IGCSE">Cambridge IGCSE</option><option value="IB">IB</option><option value="KCSE (Kenya)">KCSE (Kenya)</option><option value="WAEC">WAEC</option><option value="SAT">SAT</option></select></label>
-        <div class="quiz-actions"><button class="modal-btn cancel-btn" id="quizCancel">Cancel</button><button class="modal-btn confirm-btn" id="quizStart">Start quiz</button></div>
+          ${makeCustomSelect('quizSyllabus', syllabusOptions, s.opts.syllabus)}
+        </label>
+        
+        <div class="quiz-actions">
+          <button class="modal-btn cancel-btn" id="quizCancel">Cancel</button>
+          <button class="modal-btn confirm-btn" id="quizStart">Start quiz</button>
+        </div>
       </div>`;
-    quiz.body.querySelector('#quizCount').value = String(s.opts.count);
-    quiz.body.querySelector('#quizDifficulty').value = s.opts.difficulty;
-    if (s.opts.syllabus) quiz.body.querySelector('#quizSyllabus').value = s.opts.syllabus;
+
+    // Wire up the custom dropdowns
+    setupCustomSelect('quizCount', (val) => { s.opts.count = parseInt(val, 10); });
+    setupCustomSelect('quizDifficulty', (val) => { s.opts.difficulty = val; });
+    setupCustomSelect('quizSyllabus', (val) => { s.opts.syllabus = val; });
+
+    // Wire up buttons
     quiz.body.querySelector('#quizCancel').onclick = closeQuiz;
     quiz.body.querySelector('#quizStart').onclick = () => {
       s.opts.topic = quiz.body.querySelector('#quizTopic').value.trim();
-      s.opts.count = parseInt(quiz.body.querySelector('#quizCount').value, 10) || 10;
-      s.opts.difficulty = quiz.body.querySelector('#quizDifficulty').value;
-      s.opts.syllabus = quiz.body.querySelector('#quizSyllabus').value;
       if (!s.opts.topic && !s.opts.concepts?.length) { App.showToast('Please enter a topic', 'error'); return; }
       generate();
     };
   }
 
+  // Helper function to make the dropdowns actually work
+  function setupCustomSelect(id, onChange) {
+    const wrap = quiz.body.querySelector(`#${id}Wrapper`);
+    const trigger = quiz.body.querySelector(`#${id}Trigger`);
+    const optionsContainer = quiz.body.querySelector(`#${id}Options`);
+    
+    // Toggle menu
+    trigger.onclick = (e) => {
+      e.stopPropagation();
+      // Close all other open selects first
+      quiz.body.querySelectorAll('.custom-select-options').forEach(el => {
+        if (el !== optionsContainer) el.classList.add('hidden');
+      });
+      optionsContainer.classList.toggle('hidden');
+    };
+
+    // Select an option
+    optionsContainer.querySelectorAll('.custom-select-option').forEach(opt => {
+      opt.onclick = (e) => {
+        e.stopPropagation();
+        const val = opt.dataset.val;
+        const label = opt.textContent.trim();
+        
+        // Update UI
+        trigger.textContent = label;
+        optionsContainer.querySelectorAll('.custom-select-option').forEach(o => o.classList.remove('selected'));
+        opt.classList.add('selected');
+        optionsContainer.classList.add('hidden');
+        
+        // Trigger the callback
+        onChange(val);
+      };
+    });
+
+    // Close on click outside
+    document.addEventListener('click', (e) => {
+      if (!wrap.contains(e.target)) {
+        optionsContainer.classList.add('hidden');
+      }
+    });
+  }
+   
   function renderLoading() {
     quiz.body.innerHTML = `<div style="text-align:center;padding:32px 0"><div style="font-size:1.05rem;font-weight:600;margin-bottom:8px">Mofie is setting your questions…</div><div style="color:#888;font-size:.9rem">Tailored to your level and syllabus</div></div>`;
   }
