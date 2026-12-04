@@ -105,7 +105,7 @@ Rules:
 - Progress: recall → application → analysis.
 - Math in $...$ inline or $$...$$ display. NEVER output raw LaTeX commands outside of math mode.
 - Use exam-style language.
-- IF A QUESTION REQUIRES A VISUAL (e.g., labeling the heart, anatomy, geometry, physics diagrams): Include a highly accurate, detailed ```svg block INSIDE the "stem" field. Ensure the SVG paths are realistic and exact to real-world objects. Include labels using <text> tags. Do NOT use Mermaid for this.
+- IF A QUESTION REQUIRES A VISUAL (e.g., labeling the heart, anatomy, geometry, physics diagrams): Include a highly accurate, detailed \`\`\`svg block INSIDE the "stem" field. Ensure the SVG paths are realistic and exact to real-world objects. Include labels using <text> tags. Do NOT use Mermaid for this.
 - FOR SYLLABUS: If the user requests UNEB, IGCSE, IB, KCSE, WAEC, or SAT, generate questions that closely mirror past papers from these boards from previous years up to the present date.
 - FOR LEVEL: Tailor the complexity and framing exactly to the requested Student Level (Secondary, University, or Technical/Vocational).`;
 
@@ -188,6 +188,13 @@ Rules:
     quiz.root = m; quiz.body = m.querySelector('#quizBody');
     m.querySelector('#quizClose').onclick = closeQuiz;
     m.addEventListener('click', e => { if (e.target === m) closeQuiz(); });
+
+    /* ① Permanent delegated dropdown closer — added ONCE here. */
+    m.addEventListener('click', e => {
+      if (!e.target.closest('.custom-select-wrapper')) {
+        quiz.body.querySelectorAll('.custom-select-options').forEach(el => el.classList.add('hidden'));
+      }
+    });
   }
 
   function renderInline(md) {
@@ -232,7 +239,7 @@ Rules:
     // Helper to build custom selects
     const buildSelect = (id, options, currentValue) => {
       return `
-        <div class="custom-select-wrapper" data-id="${id}">
+        <div class="custom-select-wrapper" data-id="${id}" data-value="${currentValue}">
           <button type="button" class="custom-select-trigger" id="${id}Trigger">${options.find(o => o.value === currentValue)?.label || options[0].label}</button>
           <div class="custom-select-options hidden" id="${id}Options">
             ${options.map(o => `<button type="button" class="custom-select-option ${o.value === currentValue ? 'selected' : ''}" data-value="${o.value}">${o.label}</button>`).join('')}
@@ -302,12 +309,6 @@ Rules:
       });
     });
 
-    // Close dropdowns if clicking outside
-    const closeDropdowns = () => {
-      quiz.body.querySelectorAll('.custom-select-options').forEach(el => el.classList.add('hidden'));
-    };
-    quiz.body.addEventListener('click', closeDropdowns);
-
     quiz.body.querySelector('#quizCancel').onclick = closeQuiz;
     quiz.body.querySelector('#quizStart').onclick = () => {
       s.opts.topic = quiz.body.querySelector('#quizTopic').value.trim();
@@ -336,7 +337,7 @@ Level: ${s.opts.level}
 ${s.opts.syllabus ? `Syllabus: ${s.opts.syllabus} — Generate questions that mirror actual past papers from this syllabus (from previous years up to the present date). Match its terminology and notation exactly.` : ''}
 ${conceptsList}
 
-Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|medium|hard","stem":"question text (markdown ok, $math$ ok, if a diagram is needed include a realistic ```svg block)","options":["A) ...","B) ...","C) ...","D) ..."],"correct":"A|B|C|D","why":"2-4 sentence step-by-step explanation of the correct answer","misconception":"why the most tempting wrong answer looks right"}]}`;
+Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|medium|hard","stem":"question text (markdown ok, $math$ ok, if a diagram is needed include a realistic \`\`\`svg block)","options":["A) ...","B) ...","C) ...","D) ..."],"correct":"A|B|C|D","why":"2-4 sentence step-by-step explanation of the correct answer","misconception":"why the most tempting wrong answer looks right"}]}`;
     try {
       const { text } = await App.callProvider(App.settings.activeModel, QUIZ_SYSTEM, userPrompt, null, 1, 4096, true);
       const data = parseJSON(text);
