@@ -14,9 +14,9 @@ const DEFAULT_MODELS = { groq: 'openai/gpt-oss-120b', gemini: 'gemini-3.8-flash'
    ═══════════════════════════════════════════════════════════════════════ */
 
 const LEVELS = {
-  'o-level':    { id: 'o-level',    label: 'O-Level',    sub: 'S1–S4 / Form 1–4' },
-  'a-level':    { id: 'a-level',    label: 'A-Level',    sub: 'S5–S6 / Form 5–6' },
-  'university': { id: 'university', label: 'University', sub: 'Undergrad & above' },
+  'o-level':    { id: 'o-level',    label: 'O-Level',    sub: 'F1-4' },
+  'a-level':    { id: 'a-level',    label: 'A-Level',    sub: 'F5–6' },
+  'university': { id: 'university', label: 'University', sub: '' },
 };
 
 const COUNTRIES = {
