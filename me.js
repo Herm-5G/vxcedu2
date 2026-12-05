@@ -1,9 +1,8 @@
 /* ============================================================================
    me.js — Mofie Learning Engine
-   Learner model · AI quizzes · auto-marking · SRS · mastery · progress · exports.
-   Depends on window.App (from app.js).
+   Learner models · AI quizzes · auto-marking · SRS · mastery · progress · exports.
+   Depends on window.App (from fam.js).
    ============================================================================ */
-
 window.ME = (() => {
   let db = null;
   const bind = (database) => { db = database; };
@@ -20,7 +19,6 @@ window.ME = (() => {
     });
   }
 
-  /* ── JSON helpers ── */
   function parseJSON(raw) {
     let s = String(raw || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '').trim();
     const a = s.indexOf('{'), b = s.lastIndexOf('}');
@@ -29,7 +27,7 @@ window.ME = (() => {
   }
   const now = () => Date.now();
 
-  /* ── Concept extraction (post-answer, background) ── */
+  /* ── Concept extraction ── */
   const EXTRACT_PROMPT = `Extract structured learning data from this exchange. Return ONLY valid JSON.
 {"concepts":[{"name":"2-4 words","difficulty":"easy|medium|hard","prerequisites":["..."]}],"cards":[{"front":"...","back":"...","concept":"..."}]}
 Rules: concepts must be specific (not "math"). cards are recall prompts, one fact each. Never invent — only what the answer actually teaches.`;
@@ -56,7 +54,6 @@ Rules: concepts must be specific (not "math"). cards are recall prompts, one fac
     } catch {}
   }
 
-  /* ── Mastery (EMA, difficulty-weighted) ── */
   async function recordMastery(concept, correct, difficulty) {
     if (!db || !concept) return;
     const weight = difficulty === 'hard' ? 1.4 : difficulty === 'easy' ? 0.7 : 1;
@@ -70,7 +67,6 @@ Rules: concepts must be specific (not "math"). cards are recall prompts, one fac
     }
   }
 
-  /* ── SRS (SM-2) ── */
   async function addCard({ front, back, concept }) {
     if (!db || !front || !back) return;
     await db.cards.add({ concept: concept || '', front, back, due: now() + 24 * 3600 * 1000, interval: 1, ease: 2.5, reps: 0 });
@@ -123,7 +119,6 @@ Rules:
       .quiz-modal.hidden { display: none; }
       @keyframes quizFadeIn { from { opacity: 0; } to { opacity: 1; } }
       @keyframes quizSlideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-      
       .quiz-panel {
         background: var(--surface); border: 1px solid rgba(255,255,255,0.1); color: var(--text);
         width: 100%; max-width: 580px; max-height: 90dvh; overflow-y: auto; border-radius: 18px;
@@ -133,15 +128,12 @@ Rules:
       }
       .quiz-panel::-webkit-scrollbar { width: 6px; }
       .quiz-panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 10px; }
-      
       .quiz-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 14px; }
       .quiz-title { font-size: 1.15rem; font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
       .quiz-close { background: rgba(255,255,255,0.05); border: none; color: var(--muted); font-size: 1.4rem; cursor: pointer; padding: 4px 12px; line-height: 1; border-radius: 8px; transition: all .2s ease; }
       .quiz-close:hover { background: rgba(255,85,85,0.15); color: var(--danger); }
-      
       .quiz-progress { font-size: 0.8rem; color: var(--muted); margin-bottom: 16px; display: flex; justify-content: space-between; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
       .quiz-stem { font-size: 1.05rem; line-height: 1.65; margin: 16px 0 20px; color: var(--text); font-weight: 500; }
-      
       .quiz-options { display: flex; flex-direction: column; gap: 10px; }
       .quiz-option {
         display: flex; align-items: flex-start; gap: 14px; padding: 14px 18px;
@@ -153,11 +145,9 @@ Rules:
       .quiz-option.correct { background: rgba(0,196,140,0.12); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
       .quiz-option.wrong { background: rgba(255,85,85,0.12); border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger) inset; }
       .quiz-option.dim { opacity: 0.4; pointer-events: none; }
-      
       .opt-letter { font-weight: 800; min-width: 18px; color: var(--accent); flex-shrink: 0; font-size: 1rem; }
       .quiz-option.wrong .opt-letter { color: var(--danger); }
       .opt-text { flex: 1; word-break: break-word; }
-      
       .quiz-feedback { margin-top: 18px; padding: 16px; background: rgba(255,255,255,0.03); border-radius: 12px; border: 1px solid rgba(255,255,255,0.08); animation: quizFadeIn 0.3s ease; }
       .quiz-feedback.hidden { display: none; }
       .fb-title { font-weight: 800; margin-bottom: 10px; font-size: 1.05rem; }
@@ -165,7 +155,6 @@ Rules:
       .fb-title.bad { color: var(--danger); }
       .fb-why, .fb-misconception { margin: 8px 0; line-height: 1.6; font-size: 0.9rem; color: var(--text); }
       .fb-misconception { color: var(--warning); background: rgba(251, 191, 36, 0.1); padding: 10px; border-radius: 8px; border-left: 3px solid var(--warning); }
-      
       .quiz-actions { display: flex; gap: 12px; justify-content: flex-end; margin-top: 22px; flex-wrap: wrap; }
       .quiz-config label { display: block; margin-bottom: 16px; font-size: 0.85rem; font-weight: 600; color: var(--muted); letter-spacing: 0.02em; }
       .quiz-config input, .quiz-config select {
@@ -174,25 +163,21 @@ Rules:
         border-radius: 10px; color: var(--text); font-size: 0.95rem; font-family: var(--font); transition: all 0.2s ease;
       }
       .quiz-config input:focus, .quiz-config select:focus { outline: none; border-color: var(--accent); background: rgba(0,196,140,0.05); }
-      
       .quiz-score { font-size: 3rem; font-weight: 800; line-height: 1; color: var(--text); letter-spacing: -0.03em; margin-bottom: 4px; }
       .quiz-pct { color: var(--accent); font-size: 1.2rem; font-weight: 700; margin: 0 0 16px; }
       .quiz-missed { padding-left: 20px; margin: 10px 0 16px; color: var(--text); }
       .quiz-missed li { margin: 6px 0; font-size: 0.9rem; }
       .quiz-missed li::marker { color: var(--warning); }
-      
       .quiz-panel details summary { list-style: none; cursor: pointer; }
       .quiz-panel details summary::-webkit-details-marker { display: none; }
       .quiz-panel details summary::before { content: '▸ '; color: var(--muted); }
       .quiz-panel details[open] summary::before { content: '▾ '; color: var(--accent); }
-      
       .quiz-panel .quiz-discuss-btn {
         background: transparent; border: 1px solid var(--border); color: var(--muted);
         padding: 8px 14px; border-radius: 8px; font-size: 0.8rem; font-weight: 600;
         cursor: pointer; font-family: var(--font); transition: all .2s ease;
       }
       .quiz-panel .quiz-discuss-btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(0,196,140,0.05); }
-      
       @media (max-width: 480px) {
         .quiz-panel { padding: 20px; border-radius: 16px; max-height: 95dvh; }
         .quiz-stem { font-size: 1rem; }
@@ -215,12 +200,20 @@ Rules:
     m.addEventListener('click', e => { if (e.target === m) closeQuiz(); });
   }
 
+  /* PATCH: wider DOMPurify whitelist + safe fallback when KaTeX is missing */
   function renderInline(md) {
     try {
       const { html, stash } = App.renderMarkdownWithMath(md);
-      let safe = window.DOMPurify ? window.DOMPurify.sanitize(html, { ADD_TAGS: ['span'], ADD_ATTR: ['class'] }) : App.esc(md);
+      let safe = window.DOMPurify
+        ? window.DOMPurify.sanitize(html, {
+            ADD_TAGS: ['span','svg','path','g','rect','circle','line','polygon','text','tspan','ellipse','defs','marker','polyline'],
+            ADD_ATTR: ['class','viewBox','x','y','rx','ry','cx','cy','r','d','fill','stroke','stroke-width','x1','y1','x2','y2','points','transform','text-anchor','font-size','font-family','dominant-baseline','preserveAspectRatio','width','height']
+          })
+        : App.esc(App.latexToUnicode ? App.latexToUnicode(md) : md);
       return safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
-    } catch { return App.esc(md); }
+    } catch {
+      return App.esc(App.latexToUnicode ? App.latexToUnicode(md) : md);
+    }
   }
 
   async function openQuiz(opts = {}) {
@@ -240,26 +233,19 @@ Rules:
     else if (s.status === 'results') renderResults();
   }
 
-   function renderConfig() {
+  function renderConfig() {
     const s = quiz.state;
-    
-    // Helper to generate the custom select HTML
     const makeCustomSelect = (id, options, currentValue) => {
       const selectedOpt = options.find(o => o.value === currentValue) || options[0];
       return `
         <div class="custom-select-wrapper" id="${id}Wrapper">
-          <button type="button" class="custom-select-trigger" id="${id}Trigger">
-            ${selectedOpt.label}
-          </button>
+          <button type="button" class="custom-select-trigger" id="${id}Trigger">${selectedOpt.label}</button>
           <div class="custom-select-options hidden" id="${id}Options">
             ${options.map(o => `
-              <button type="button" class="custom-select-option ${o.value === currentValue ? 'selected' : ''}" data-val="${o.value}">
-                ${o.label}
-              </button>
+              <button type="button" class="custom-select-option ${o.value === currentValue ? 'selected' : ''}" data-val="${o.value}">${o.label}</button>
             `).join('')}
           </div>
-        </div>
-      `;
+        </div>`;
     };
 
     const countOptions = [
@@ -267,49 +253,41 @@ Rules:
       { value: '10', label: '10 — standard' },
       { value: '15', label: '15 — deep' }
     ];
-
     const diffOptions = [
       { value: 'easy', label: 'Easy — foundations' },
       { value: 'medium', label: 'Medium — exam-style' },
       { value: 'hard', label: 'Hard — challenge' }
     ];
 
-   const countries     = App.COUNTRIES || {};
-const currentBoard  = countries[App.countryCode]?.board || 'UNEB';
+    const countries = App.COUNTRIES || {};
+    const currentBoard = countries[App.countryCode]?.board || 'UNEB';
+    const syllabusOptions = [
+      { value: '', label: `Auto (${currentBoard})` },
+      ...Object.values(countries).map(c => ({ value: c.board, label: `${c.board} — ${c.name}` }))
+    ];
 
-const syllabusOptions = [
-  { value: '', label: `Auto (${currentBoard})` },
-  Object.values(countries).map(c =>
-    ({ value: c.board, label: `${c.board} — ${c.name}` })),
-];
     quiz.body.innerHTML = `
       <div class="quiz-config">
         <label>Topic<input id="quizTopic" placeholder="e.g. Quadratic equations" value="${App.esc(s.opts.topic || '')}"></label>
-        
         <label>Number of questions
           ${makeCustomSelect('quizCount', countOptions, String(s.opts.count))}
         </label>
-        
         <label>Difficulty
           ${makeCustomSelect('quizDifficulty', diffOptions, s.opts.difficulty)}
         </label>
-        
         <label>Syllabus (optional)
           ${makeCustomSelect('quizSyllabus', syllabusOptions, s.opts.syllabus)}
         </label>
-        
         <div class="quiz-actions">
           <button class="modal-btn cancel-btn" id="quizCancel">Cancel</button>
           <button class="modal-btn confirm-btn" id="quizStart">Start quiz</button>
         </div>
       </div>`;
 
-    // Wire up the custom dropdowns
     setupCustomSelect('quizCount', (val) => { s.opts.count = parseInt(val, 10); });
     setupCustomSelect('quizDifficulty', (val) => { s.opts.difficulty = val; });
     setupCustomSelect('quizSyllabus', (val) => { s.opts.syllabus = val; });
 
-    // Wire up buttons
     quiz.body.querySelector('#quizCancel').onclick = closeQuiz;
     quiz.body.querySelector('#quizStart').onclick = () => {
       s.opts.topic = quiz.body.querySelector('#quizTopic').value.trim();
@@ -318,65 +296,46 @@ const syllabusOptions = [
     };
   }
 
-  // Helper function to make the dropdowns actually work
   function setupCustomSelect(id, onChange) {
     const wrap = quiz.body.querySelector(`#${id}Wrapper`);
     const trigger = quiz.body.querySelector(`#${id}Trigger`);
     const optionsContainer = quiz.body.querySelector(`#${id}Options`);
-    
-    // Toggle menu
     trigger.onclick = (e) => {
       e.stopPropagation();
-      // Close all other open selects first
-      quiz.body.querySelectorAll('.custom-select-options').forEach(el => {
-        if (el !== optionsContainer) el.classList.add('hidden');
-      });
+      quiz.body.querySelectorAll('.custom-select-options').forEach(el => { if (el !== optionsContainer) el.classList.add('hidden'); });
       optionsContainer.classList.toggle('hidden');
     };
-
-    // Select an option
     optionsContainer.querySelectorAll('.custom-select-option').forEach(opt => {
       opt.onclick = (e) => {
         e.stopPropagation();
         const val = opt.dataset.val;
         const label = opt.textContent.trim();
-        
-        // Update UI
         trigger.textContent = label;
         optionsContainer.querySelectorAll('.custom-select-option').forEach(o => o.classList.remove('selected'));
         opt.classList.add('selected');
         optionsContainer.classList.add('hidden');
-        
-        // Trigger the callback
         onChange(val);
       };
     });
-
-    // Close on click outside
-    document.addEventListener('click', (e) => {
-      if (!wrap.contains(e.target)) {
-        optionsContainer.classList.add('hidden');
-      }
-    });
+    document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) optionsContainer.classList.add('hidden'); });
   }
-   
+
   function renderLoading() {
     quiz.body.innerHTML = `<div style="text-align:center;padding:32px 0"><div style="font-size:1.05rem;font-weight:600;margin-bottom:8px">Mofie is setting your questions…</div><div style="color:#888;font-size:.9rem">Tailored to your level and syllabus</div></div>`;
   }
 
- async function generate() {
-  const s = quiz.state;
-  s.status = 'loading'; render();
+  async function generate() {
+    const s = quiz.state;
+    s.status = 'loading'; render();
 
-  const country = App.COUNTRIES?.[App.countryCode] ||
-                  { board: 'UNEB', name: 'Uganda', boardFull: 'Uganda National Examinations Board', since: 2010 };
-  const level   = App.LEVELS?.[App.educationLevel] || { label: 'O-Level', sub: 'S1–S4' };
-  const board   = s.opts.syllabus || country.board;
-  const yearNow = new Date().getFullYear();
-  const conceptsList = s.opts.concepts?.length
-    ? `Weak concepts: ${s.opts.concepts.join(', ')}` : '';
+    const country = App.COUNTRIES?.[App.countryCode] ||
+                    { board: 'UNEB', name: 'Uganda', boardFull: 'Uganda National Examinations Board', since: 2010 };
+    const level = App.LEVELS?.[App.educationLevel] || { label: 'O-Level', sub: 'S1–S4' };
+    const board = s.opts.syllabus || country.board;
+    const yearNow = new Date().getFullYear();
+    const conceptsList = s.opts.concepts?.length ? `Weak concepts: ${s.opts.concepts.join(', ')}` : '';
 
-  const enhancedSystem = QUIZ_SYSTEM + `\n\n## Active Syllabus Context (MANDATORY)
+    const enhancedSystem = QUIZ_SYSTEM + `\n\n## Active Syllabus Context (MANDATORY)
 - **Level:** ${level.label} — ${level.sub}
 - **Country:** ${country.name}
 - **Board:** ${board} (${country.boardFull || ''})
@@ -384,7 +343,7 @@ const syllabusOptions = [
 - ALL questions MUST be drawn from, or closely modelled on, real ${board} past papers.
 - Match ${board} question wording, mark allocation, and difficulty band for ${level.label}.`;
 
-  const userPrompt = `Topic: ${s.opts.topic || 'recent study'}
+    const userPrompt = `Topic: ${s.opts.topic || 'recent study'}
 Level: ${level.label}
 Count: ${s.opts.count}
 Difficulty: ${s.opts.difficulty}
@@ -393,27 +352,22 @@ ${conceptsList}
 
 Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|medium|hard","stem":"question text (markdown ok, $math$ ok)","options":["A) ...","B) ...","C) ...","D) ..."],"correct":"A|B|C|D","why":"2-4 sentence step-by-step explanation of the correct answer","misconception":"why the most tempting wrong answer looks right"}]}`;
 
-  try {
-    const { text } = await App.callProvider(
-      App.settings.activeModel, enhancedSystem, userPrompt,
-      null, 1, 4096, true
-    );
-    const data = parseJSON(text);
-    const qs = Array.isArray(data.questions)
-      ? data.questions.filter(q =>
-          q.stem && Array.isArray(q.options) && q.options.length === 4 &&
-          /^[A-D]$/.test(q.correct))
-      : [];
-    if (!qs.length) throw new Error('AI returned no valid questions');
-    s.questions = qs.slice(0, s.opts.count);
-    s.current = 0; s.score = 0; s.answers = []; s.currentAnswer = null;
-    s.startedAt = now();
-    s.status = 'question'; render();
-  } catch (e) {
-    s.status = 'config'; render();
-    App.showToast('Could not generate quiz: ' + (e.message || 'try again'), 'error');
+    try {
+      const { text } = await App.callProvider(App.settings.activeModel, enhancedSystem, userPrompt, null, 1, 4096, true);
+      const data = parseJSON(text);
+      const qs = Array.isArray(data.questions)
+        ? data.questions.filter(q => q.stem && Array.isArray(q.options) && q.options.length === 4 && /^[A-D]$/.test(q.correct))
+        : [];
+      if (!qs.length) throw new Error('AI returned no valid questions');
+      s.questions = qs.slice(0, s.opts.count);
+      s.current = 0; s.score = 0; s.answers = []; s.currentAnswer = null;
+      s.startedAt = now();
+      s.status = 'question'; render();
+    } catch (e) {
+      s.status = 'config'; render();
+      App.showToast('Could not generate quiz: ' + (e.message || 'try again'), 'error');
+    }
   }
-}
   const stripPrefix = opt => String(opt).replace(/^[A-D][).]\s*/, '');
 
   function renderQuestion() {
@@ -448,7 +402,7 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     });
     const fb = quiz.body.querySelector('#quizFeedback');
     fb.classList.remove('hidden');
- fb.innerHTML = `<div class="fb-title ${correct ? 'ok' : 'bad'}">${correct ? '✓ Correct' : '✗ Not quite'}</div><div class="fb-why"><strong>Why:</strong> ${renderInline(q.why || '')}</div>${!correct && q.misconception ? `<div class="fb-misconception"><strong>Why "${letter}" is tempting:</strong> ${renderInline(q.misconception)}</div>` : ''}<div class="fb-actions"><button class="quiz-discuss-btn" id="quizDiscuss">Discuss in chat</button></div>`;
+    fb.innerHTML = `<div class="fb-title ${correct ? 'ok' : 'bad'}">${correct ? '✓ Correct' : '✗ Not quite'}</div><div class="fb-why"><strong>Why:</strong> ${renderInline(q.why || '')}</div>${!correct && q.misconception ? `<div class="fb-misconception"><strong>Why "${letter}" is tempting:</strong> ${renderInline(q.misconception)}</div>` : ''}<div class="fb-actions"><button class="quiz-discuss-btn" id="quizDiscuss">Discuss in chat</button></div>`;
     fb.querySelector('#quizDiscuss').onclick = () => {
       closeQuiz();
       App.handleQuery(`I just answered "${letter}" but the correct answer is "${q.correct}" for: "${q.stem}". Explain why my choice was wrong and what I should have noticed.`);
@@ -503,7 +457,6 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     App.pushHistory('assistant', `Took a ${total}-question quiz on ${s.opts.topic}: ${s.score}/${total}.`);
   }
 
-  /* ── Progress dashboard ── */
   async function openProgress() {
     buildModal();
     const due = await getDueCards(50);
@@ -542,7 +495,6 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     quiz.root.classList.remove('hidden');
   }
 
-  /* ── Chat intercept: "quiz me on X" / "show progress" ── */
   function maybeIntercept(query) {
     const q = String(query || '').trim();
     const m = q.match(/^(?:please\s+)?(?:quiz me|test me|give me (?:a )?quiz|ask me (?:some )?questions?|test my (?:knowledge|understanding))(?: on| about| in)?\s*(.*)$/i);
@@ -551,9 +503,8 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     return false;
   }
 
-  /* ── Wire: inject Quiz + Progress buttons ── */
   function wire() {
-    const upg    = document.getElementById('upgradeBtn');
+    const upg = document.getElementById('upgradeBtn');
     const camera = document.getElementById('imageInput')?.parentElement;
     const anchor = upg || camera;
     if (!anchor || document.getElementById('quizMeBtn')) return;
@@ -589,8 +540,8 @@ Return JSON: {"questions":[{"concept":"short concept name","difficulty":"easy|me
     prog.onclick = () => openProgress();
     anchor.parentNode.insertBefore(prog, anchor);
   }
-  
-  /* ── Export (PDF / Word) — moved here from app.js ── */
+
+  /* ── Export (PDF / Word) ── */
   const PDF_CSS = `.pdf-wrap{width:210mm;padding:14mm 16mm;background:#fff;color:#000;font:10.5pt/1.55 Arial,sans-serif}.pdf-wrap *{color:#000!important;-webkit-text-fill-color:#000!important;box-sizing:border-box}.pdf-wrap h1{font-size:19pt;font-weight:800;margin:0 0 10pt;padding-bottom:6pt;border-bottom:2px solid #000;page-break-after:avoid}.pdf-wrap h2{font-size:14.5pt;font-weight:700;margin:16pt 0 8pt;padding-bottom:4pt;border-bottom:1px solid #444;page-break-after:avoid}.pdf-wrap h3{font-size:12pt;font-weight:700;margin:12pt 0 6pt;page-break-after:avoid}.pdf-wrap p{margin:6pt 0;orphans:3;widows:3}.pdf-wrap ul,.pdf-wrap ol{padding-left:22pt;margin:8pt 0}.pdf-wrap li{margin:3pt 0;line-height:1.55}.pdf-wrap blockquote{border-left:3px solid #000;margin:10pt 0;padding:6pt 12pt;background:#f5f5f5;font-style:italic}.pdf-wrap code{background:#f0f0f0;padding:1pt 5pt;border-radius:3pt;font-family:'Courier New',monospace;font-size:9.5pt;border:1px solid #ddd}.pdf-wrap pre{background:#f5f5f5;border:1px solid #ddd;border-radius:4pt;padding:8pt 10pt;margin:8pt 0;overflow-x:auto;page-break-inside:avoid}.pdf-wrap pre code{background:transparent;border:none;padding:0;font-size:9pt;white-space:pre-wrap;word-wrap:break-word}.pdf-wrap table{width:100%;table-layout:fixed;border-collapse:collapse;margin:10pt 0;font-size:9.5pt}.pdf-wrap th,.pdf-wrap td{border:1px solid #333;padding:6pt 8pt;text-align:left;vertical-align:top;word-break:break-word;overflow-wrap:break-word}.pdf-wrap th{background:#e8e8e8!important;font-weight:700;font-size:9pt}.pdf-wrap img{max-width:100%!important;height:auto!important;display:block;margin:10pt auto}.pdf-wrap .katex{color:#000!important;font-size:1em!important}`;
 
   async function ensureExportDeps() {
