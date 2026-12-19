@@ -65,6 +65,7 @@ function getSyllabusContext() {
   const lvl = LEVELS[educationLevel];
   const c = COUNTRIES[countryCode];
   const nowYear = new Date().getFullYear();
+
   if (educationLevel === 'university') {
     return `## Learner Context (STRICT — do not deviate)
 - **Level:** University — Undergraduate / Postgraduate
@@ -74,6 +75,7 @@ function getSyllabusContext() {
 - **Avoid** primary/secondary school framing (no "S1", "Form 1", no "KCSE/UNEB labels").
 - **Verification:** Prefer official sources; if uncertain, say so explicitly.`;
   }
+
   return `## Learner Context (STRICT — do not deviate)
 - **Level:** ${lvl.label} (${lvl.sub}) — ${c.name} ${c.flag}
 - **Examination Board:** ${c.board} — ${c.boardFull}
@@ -238,6 +240,7 @@ function restoreChatUI() {
   for (const m of stored) {
     try { addMessage(m.role, m.content, { markdown: m.role === 'assistant', hideCopy: false }); } catch {}
   }
+  const chat = $('#chatWindow'); if (chat) chat.scrollTop = chat.scrollHeight;
 }
 
 /* ── Admin session ── */
@@ -331,7 +334,7 @@ function enterApp() {
   const wipeBtn = $('#wipeBtn');
   if (wipeBtn && !$('#logoutBtn')) {
     const logoutBtn = document.createElement('button');
-    logoutBtn.id = 'logoutBtn'; logoutBtn.className = wipeBtn.className; logoutBtn.innerHTML = 'Log Out'; logoutBtn.style.color = '#ff4d4d';
+    logoutBtn.id = 'logoutBtn'; logoutBtn.className = wipeBtn.className; logoutBtn.innerHTML = 'Log Out'; logoutBtn.style.color = '#ff4d6d';
     logoutBtn.onclick = () => { saveAuth(null, null); clearAdminToken(); try { sessionStorage.removeItem('csrf_token'); } catch {} location.reload(); };
     wipeBtn.parentNode.appendChild(logoutBtn);
     const qb = document.createElement('span'); qb.id = 'quotaBadge'; qb.className = 'quota-badge'; qb.textContent = '— free';
@@ -343,7 +346,6 @@ function enterApp() {
   const upg = $('#upgradeBtn'), cameraBtn = $('#imageInput')?.parentElement;
   if (upg && cameraBtn && upg.parentElement !== cameraBtn.parentElement) cameraBtn.parentNode.insertBefore(upg, cameraBtn);
   window.ME?.wire?.();
-  // Restore persisted chat (last 30 msgs) — context for LLM + visual
   restoreChatUI();
   registerServiceWorker();
 }
@@ -682,8 +684,15 @@ function addMessage(role, content, opts = {}) {
   const chat = $('#chatWindow'); if (!chat) return;
   const div = document.createElement('div');
   div.className = `message ${role}`;
+
+  // Staggered entrance — only for real messages, not thinking/draft bubbles
+  if (!opts.isThinking && !opts.draft && !opts.noStagger) {
+    const n = chat.children.length;
+    if (n > 0 && n <= 5) div.style.animationDelay = `${n * 40}ms`;
+  }
+
   if (opts.isThinking) {
-    div.innerHTML = `<div class="thinking-indicator">Mofie is working</div>`;
+    div.innerHTML = `<div class="thinking-indicator"><span></span><span></span><span></span></div>`;
     div.id = 'thinkingBubble';
   } else if (role === 'assistant' && opts.markdown && window.marked?.parse) {
     try {
@@ -712,11 +721,13 @@ function addMessage(role, content, opts = {}) {
       }
     } catch { div.textContent = content; }
   } else div.textContent = content;
+
   if (opts.sources?.length) {
     const src = document.createElement('div'); src.className = 'sources';
     src.innerHTML = '<strong>Sources:</strong><br>' + opts.sources.map((s, i) => `${i + 1}. <a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a>`).join('<br>');
     div.appendChild(src);
   }
+
   if (role === 'assistant' && !opts.isThinking && !opts.hideCopy && content) {
     const group = document.createElement('div'); group.className = 'message-actions';
     const copySvg = `<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>`;
@@ -737,8 +748,10 @@ function addMessage(role, content, opts = {}) {
     group.append(copyBtn, pdfBtn, wordBtn, simplerBtn, deeperBtn);
     div.appendChild(group);
   }
+
   chat.appendChild(div);
   chat.scrollTop = chat.scrollHeight;
+
   if (role === 'assistant' && opts.markdown && content) { try { addSuggestionChips(div, content); } catch {} }
   return div;
 }
@@ -982,12 +995,9 @@ async function callProvider(name, system, user, signal, retries = 1, maxTokens =
       const msg = (typeof data?.error === 'string' && data.error) || data?.error?.message || data?.message || `HTTP ${res.status}`;
       throw Object.assign(new Error(scrubProviders(msg) || 'Request failed'), { status: res.status });
     }
-
-    // Streaming path — SSE from Groq or Gemini
     if (wantStream && res.body) {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      const ct = (res.headers.get('Content-Type') || '').toLowerCase();
       let sseBuffer = '';
       let rawBuffer = '';
       let fullText = '';
@@ -1022,7 +1032,6 @@ async function callProvider(name, system, user, signal, retries = 1, maxTokens =
         }
       }
       if (fullText) return { text: fullText, model };
-      // Fallback: worker returned non-streaming JSON
       if (rawBuffer) {
         try {
           const data = JSON.parse(rawBuffer);
@@ -1034,8 +1043,6 @@ async function callProvider(name, system, user, signal, retries = 1, maxTokens =
       }
       throw new Error('Empty response from AI');
     }
-
-    // Non-streaming path
     const raw = await res.text(); let data = {}; try { data = raw ? JSON.parse(raw) : {}; } catch {}
     if (data.error) {
       const msg = (typeof data.error === 'string' && data.error) || data.error?.message || 'Request failed';
@@ -1120,14 +1127,15 @@ async function processImages(files, userQ = '') {
     const up = HOMEWORK_PROMPT.replace('{text}', combined.slice(0, MAP_CHUNK_CHARS * 2)).replace('{question}', userQ || 'Please help me with this homework.');
     const finalSystemPrompt = buildSystemPrompt();
     const onChunk = (delta, full) => {
-      if (!draftBubble) { thinking?.remove(); draftBubble = addMessage('assistant', '', { markdown: false, hideCopy: true }); }
+      if (!draftBubble) { thinking?.remove(); draftBubble = addMessage('assistant', '', { markdown: false, hideCopy: true, draft: true }); }
       draftBubble.textContent = full;
       const chat = $('#chatWindow'); if (chat) chat.scrollTop = chat.scrollHeight;
     };
     const { text: answer } = await callProvider(settings.activeModel, finalSystemPrompt, up, currentAbortController.signal, 1, 4096, false, onChunk);
+    const hadDraft = !!draftBubble;
     thinking?.remove();
     if (draftBubble) draftBubble.remove();
-    addMessage('assistant', answer, { markdown: true });
+    addMessage('assistant', answer, { markdown: true, noStagger: hadDraft });
     pushHistory('user', userQ || '[Uploaded homework image]'); pushHistory('assistant', answer);
     window.ME?.onAnswer?.(userQ || '[Uploaded homework image]', answer).catch(() => {});
   } catch (e) {
@@ -1181,15 +1189,16 @@ async function handleQuery(query, images = []) {
     const finalSystemPrompt = buildSystemPrompt();
 
     const onChunk = (delta, full) => {
-      if (!draftBubble) { thinking?.remove(); draftBubble = addMessage('assistant', '', { markdown: false, hideCopy: true }); }
+      if (!draftBubble) { thinking?.remove(); draftBubble = addMessage('assistant', '', { markdown: false, hideCopy: true, draft: true }); }
       draftBubble.textContent = full;
       const chat = $('#chatWindow'); if (chat) chat.scrollTop = chat.scrollHeight;
     };
 
     const { text: answer } = await callProvider(settings.activeModel, finalSystemPrompt, prompt, currentAbortController.signal, 1, 4096, false, onChunk);
+    const hadDraft = !!draftBubble;
     thinking?.remove();
     if (draftBubble) draftBubble.remove();
-    addMessage('assistant', answer, { markdown: true, sources });
+    addMessage('assistant', answer, { markdown: true, sources, noStagger: hadDraft });
     pushHistory('user', query); pushHistory('assistant', answer);
     window.ME?.onAnswer?.(query, answer).catch(() => {});
   } catch (e) {
@@ -1341,7 +1350,7 @@ window.App = {
   callProvider, addMessage, showToast, esc, safeFetch, scrubProviders, friendlyError,
   renderMarkdownWithMath, pushHistory, setRunningState, handleQuery, latexToUnicode,
   getSyllabusContext, buildSystemPrompt,
-  consumeQuota, showPaywall,                  // ← new: ME can now enforce quota
+  consumeQuota, showPaywall,
   get auth() { return auth; },
   get settings() { return settings; },
   get ui() { return ui; },
