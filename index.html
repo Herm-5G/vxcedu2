@@ -9,9 +9,9 @@
   <link rel="apple-touch-icon" href="./icon-192.png">
   <meta name="theme-color" content="#0b1a16">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 
-  <!-- 🔒 SECURITY HEADERS (Updated to allow Google Sign-In & reCAPTCHA) -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
     script-src 'self' 'unsafe-eval' 'unsafe-inline' 
@@ -71,23 +71,15 @@
   <meta name="referrer" content="no-referrer">
   <meta name="format-detection" content="telephone=no">
 
-  <!-- Local Styles -->
   <link rel="stylesheet" href="style.css" />
-  
-  <!-- External Styles -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
-  
-  <!-- External Scripts -->
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  
-  <!-- Google Identity Services Script (crossorigin REMOVED to fix CORS block) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 
-  <!-- Splash Screen -->
   <div id="splashScreen" class="splash-screen" aria-hidden="false">
     <div class="splash-inner">
       <div class="splash-logo">
@@ -111,7 +103,6 @@
     </div>
   </div>
 
-  <!-- Sign-in Screen -->
   <div id="signinScreen" class="signin-screen hidden">
     <div class="signin-card">
       <div class="signin-logo">
@@ -122,30 +113,18 @@
       </div>
       <h1 class="signin-title">Welcome to Mofie</h1>
       <p class="signin-sub">Sign in to start studying. Your free trial includes <strong id="signinTrialCount">5</strong> questions.</p>
-      
-      <!-- Google Button Injection Point -->
       <div id="googleBtnWrap"></div>
-      
       <p class="signin-terms">By signing in, you agree to our fair-use policy. One account per email.</p>
-
-      <!-- Copyright + Developer Footer -->
       <footer class="signin-footer">
         <p class="copyright-line">&copy; 2026 Mofie Study AI. All rights reserved.</p>
         <p class="developer-line">Developed by Mofie Studio</p>
         <div class="contact-row">
           <a href="tel:+256731817284" class="contact-item" aria-label="Call developer">
-            <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2"
-                 fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
-            </svg>
+            <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
             <span>+256 731 817 284</span>
           </a>
           <a href="mailto:mofiestudyai@gmail.com" class="contact-item" aria-label="Email developer">
-            <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2"
-                 fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="4" width="20" height="16" rx="2"></rect>
-              <polyline points="22,6 12,13 2,6"></polyline>
-            </svg>
+            <svg viewBox="0 0 24 24" width="12" height="12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polyline points="22,6 12,13 2,6"></polyline></svg>
             <span>mofiestudyai@gmail.com</span>
           </a>
         </div>
@@ -153,7 +132,6 @@
     </div>
   </div>
 
-  <!-- Main App -->
   <div id="app" class="hidden">
     <header>
       <div class="brand">
@@ -174,53 +152,42 @@
         <span class="brand-name">Mofie</span>
       </div>
       <div class="user-badge" id="userBadge">
-  <img id="userAvatar" class="user-avatar" alt="" src="" />
-</div>
+        <img id="userAvatar" class="user-avatar" alt="" src="" />
+      </div>
     </header>
 
     <main>
-<div id="emptyState" class="empty-state">
-  <div class="empty-icon">
-    <div class="empty-anim" aria-hidden="true">
-      <!-- Stage 1: chat bubble -->
-      <div class="anim-stage stage-bubble">
-        <svg viewBox="0 0 24 24" width="56" height="56" stroke="var(--accent)"
-             stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-        </svg>
+      <div id="emptyState" class="empty-state">
+        <div class="empty-icon">
+          <div class="empty-anim" aria-hidden="true">
+            <div class="anim-stage stage-bubble">
+              <svg viewBox="0 0 24 24" width="56" height="56" stroke="var(--accent)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+              </svg>
+            </div>
+            <div class="anim-stage stage-cap">
+              <svg viewBox="0 0 24 24" width="56" height="56" stroke="var(--accent)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 10L12 5 2 10l10 5 10-5z"></path>
+                <path d="M6 12v5c0 1.5 3 3 6 3s6-1.5 6-3v-5"></path>
+                <path d="M22 10v6"></path>
+              </svg>
+            </div>
+            <div class="anim-stage stage-travel">
+              <svg class="anim-train" viewBox="0 0 24 24" width="34" height="34" stroke="var(--accent)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="3" width="14" height="13" rx="3"></rect>
+                <path d="M5 10h14"></path>
+                <circle cx="8.5" cy="18" r="1.4"></circle>
+                <circle cx="15.5" cy="18" r="1.4"></circle>
+                <path d="M8 3V1M16 3V1"></path>
+              </svg>
+              <svg class="anim-plane" viewBox="0 0 24 24" width="30" height="30" stroke="var(--accent)" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"></path>
+              </svg>
+            </div>
+          </div>
+        </div>
+        <h2>Hello, Let's start studying</h2>
       </div>
-
-      <!-- Stage 2: graduation cap -->
-      <div class="anim-stage stage-cap">
-        <svg viewBox="0 0 24 24" width="56" height="56" stroke="var(--accent)"
-             stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M22 10L12 5 2 10l10 5 10-5z"></path>
-          <path d="M6 12v5c0 1.5 3 3 6 3s6-1.5 6-3v-5"></path>
-          <path d="M22 10v6"></path>
-        </svg>
-      </div>
-
-      <!-- Stage 3: train + aeroplane moving -->
-      <div class="anim-stage stage-travel">
-        <svg class="anim-train" viewBox="0 0 24 24" width="34" height="34"
-             stroke="var(--accent)" stroke-width="1.5" fill="none"
-             stroke-linecap="round" stroke-linejoin="round">
-          <rect x="5" y="3" width="14" height="13" rx="3"></rect>
-          <path d="M5 10h14"></path>
-          <circle cx="8.5" cy="18" r="1.4"></circle>
-          <circle cx="15.5" cy="18" r="1.4"></circle>
-          <path d="M8 3V1M16 3V1"></path>
-        </svg>
-        <svg class="anim-plane" viewBox="0 0 24 24" width="30" height="30"
-             stroke="var(--accent)" stroke-width="1.5" fill="none"
-             stroke-linecap="round" stroke-linejoin="round">
-          <path d="M17.8 19.2L16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"></path>
-        </svg>
-      </div>
-    </div>
-  </div>
-  <h2>Hello, Let's start studying</h2>
-</div>
 
       <section class="chat-window" id="chatWindow"></section>
       <section class="docs-panel" id="docsPanel"></section>
@@ -290,7 +257,6 @@
     </main>
   </div>
 
-  <!-- Confirm Modal -->
   <div id="confirmModal" class="modal-overlay hidden">
     <div class="modal-box">
       <p id="confirmMessage">Are you sure?</p>
@@ -301,12 +267,10 @@
     </div>
   </div>
 
-  <!-- Paywall Modal -->
   <div id="paywallModal" class="modal-overlay hidden">
     <div class="modal-box paywall-box">
       <div class="paywall-badge">
-        <svg viewBox="0 0 24 24" width="24" height="24" stroke="var(--accent)"
-             stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" width="24" height="24" stroke="var(--accent)" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round">
           <polygon points="12 2 15 8 22 9 17 14 18 21 12 18 6 21 7 14 2 9 9 8 12 2"></polygon>
         </svg>
       </div>
@@ -322,7 +286,6 @@
     </div>
   </div>
 
-  <!-- Admin Modal -->
   <div id="adminModal" class="modal-overlay hidden">
     <div class="modal-box admin-box">
       <div id="adminLoginView">
@@ -345,6 +308,14 @@
   </div>
 
   <script src="me.js"></script>
-<script src="fam.js"></script>
+  <script src="fam.js"></script>
+  <script>
+    // Register service worker as early as possible — enables offline shell + push.
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+      });
+    }
+  </script>
 </body>
-  </html>
+</html>
