@@ -1,7 +1,7 @@
 /* ============================================================================
-   app.js — Mofie Study AI shell
-   Auth · chat · rendering · ingestion · LLM bridge · admin.
-   Learning engine (quiz / SRS / mastery / exports) lives in me.js.
+   fam.js — Mofie Study AI shell
+   Auth · chat · rendering · ingestion · LLM bridge · admin · streaming.
+   Learning engine lives in me.js.
    ============================================================================ */
 
 const WORKER_BASE_URL = 'https://edu.hermanedaru.workers.dev';
@@ -9,8 +9,9 @@ const GOOGLE_CLIENT_ID = '1095198081370-7o9m14hnqd3ohr1b3o235hcc6dbsjefr.apps.go
 const AI_NAME = 'Mofie';
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
 const DEFAULT_MODELS = { groq: 'openai/gpt-oss-120b', gemini: 'gemini-3.8-flash' };
+
 /* ═══════════════════════════════════════════════════════════════════════
-   CURRICULUM CONTEXT — Level (O/A/Uni) + Country (exam board)
+   CURRICULUM CONTEXT — Level + Country (exam board)
    ═══════════════════════════════════════════════════════════════════════ */
 
 const LEVELS = {
@@ -20,18 +21,18 @@ const LEVELS = {
 };
 
 const COUNTRIES = {
-  UG: { code: 'UG', name: 'Uganda',      flag: '🇺🇬', board: 'UNEB',  boardFull: 'Uganda National Examinations Board',                      since: 2010 },
-  KE: { code: 'KE', name: 'Kenya',       flag: '🇰🇪', board: 'KCSE',  boardFull: 'Kenya Certificate of Secondary Education',               since: 2010 },
-  TZ: { code: 'TZ', name: 'Tanzania',    flag: '🇹🇿', board: 'NECTA', boardFull: 'National Examinations Council of Tanzania',               since: 2010 },
-  RW: { code: 'RW', name: 'Rwanda',      flag: '🇷🇼', board: 'NESA',  boardFull: 'National Examination and School Inspection Authority',    since: 2012 },
-  BI: { code: 'BI', name: 'Burundi',     flag: '🇧🇮', board: 'BNEC',  boardFull: 'Burundi National Examinations Council',                  since: 2012 },
-  SS: { code: 'SS', name: 'South Sudan', flag: '🇸🇸', board: 'SSEC',  boardFull: 'South Sudan Examinations Council',                       since: 2012 },
-  ET: { code: 'ET', name: 'Ethiopia',    flag: '🇪🇹', board: 'EAES',  boardFull: 'Ethiopian Assessment and Examinations Service',           since: 2010 },
-  SO: { code: 'SO', name: 'Somalia',     flag: '🇸🇴', board: 'SNEC',  boardFull: 'Somali National Examinations Council',                   since: 2012 },
+  UG: { code: 'UG', name: 'Uganda',      flag: '🇺🇬', board: 'UNEB',  boardFull: 'Uganda National Examinations Board',               since: 2010 },
+  KE: { code: 'KE', name: 'Kenya',       flag: '🇰🇪', board: 'KCSE',  boardFull: 'Kenya Certificate of Secondary Education',        since: 2010 },
+  TZ: { code: 'TZ', name: 'Tanzania',    flag: '🇹🇿', board: 'NECTA', boardFull: 'National Examinations Council of Tanzania',        since: 2010 },
+  RW: { code: 'RW', name: 'Rwanda',      flag: '🇷🇼', board: 'NESA',  boardFull: 'National Examination and School Inspection Authority', since: 2012 },
+  BI: { code: 'BI', name: 'Burundi',     flag: '🇧🇮', board: 'BNEC',  boardFull: 'Burundi National Examinations Council',           since: 2012 },
+  SS: { code: 'SS', name: 'South Sudan', flag: '🇸🇸', board: 'SSEC',  boardFull: 'South Sudan Examinations Council',                since: 2012 },
+  ET: { code: 'ET', name: 'Ethiopia',    flag: '🇪🇹', board: 'EAES',  boardFull: 'Ethiopian Assessment and Examinations Service',   since: 2010 },
+  SO: { code: 'SO', name: 'Somalia',     flag: '🇸🇴', board: 'SNEC',  boardFull: 'Somali National Examinations Council',            since: 2012 },
 };
 
 let educationLevel = 'o-level';
-let countryCode    = 'UG';
+let countryCode = 'UG';
 try {
   const sl = localStorage.getItem('mofie_level');
   if (sl && LEVELS[sl]) educationLevel = sl;
@@ -60,12 +61,10 @@ function setCountry(code) {
   showToast(`${c.flag} ${c.name} — ${c.board}`, 'success');
 }
 
-/* Build the syllabus context injected into every system prompt. */
 function getSyllabusContext() {
   const lvl = LEVELS[educationLevel];
   const c = COUNTRIES[countryCode];
   const nowYear = new Date().getFullYear();
-
   if (educationLevel === 'university') {
     return `## Learner Context (STRICT — do not deviate)
 - **Level:** University — Undergraduate / Postgraduate
@@ -75,27 +74,22 @@ function getSyllabusContext() {
 - **Avoid** primary/secondary school framing (no "S1", "Form 1", no "KCSE/UNEB labels").
 - **Verification:** Prefer official sources; if uncertain, say so explicitly.`;
   }
-
   return `## Learner Context (STRICT — do not deviate)
 - **Level:** ${lvl.label} (${lvl.sub}) — ${c.name} ${c.flag}
 - **Examination Board:** ${c.board} — ${c.boardFull}
 - **Syllabus alignment:** ALL explanations MUST match the official ${c.board} syllabus for ${lvl.label}.
 - **Verified sources only:** Use official ${c.board} past papers (${c.since}–${nowYear}), approved ${c.name} textbooks, and verified online research. Never invent syllabus content.
 - **Assignment questions:** When generating practice/exam questions, draw from actual ${c.board} past papers (${c.since}–${nowYear}). Match ${c.board} terminology, mark allocations, and question wording. If no ${c.board} question exists on a topic, adapt from an equivalent East-African board (KCSE / NECTA / NESA) and note the source.
-- **Terminology:** Use ${c.name}-specific curriculum language.${
-    countryCode === 'UG' ? ' UNEB O-Level = S1–S4; A-Level = S5–S6.' : ''
-  }${
-    countryCode === 'KE' ? ' KCSE Form 1–4 equivalences.' : ''
-  }`;
+- **Terminology:** Use ${c.name}-specific curriculum language.${countryCode === 'UG' ? ' UNEB O-Level = S1–S4; A-Level = S5–S6.' : ''}${countryCode === 'KE' ? ' KCSE Form 1–4 equivalences.' : ''}`;
 }
 
-/* Central prompt builder — replaces ad-hoc replaces in handleQuery / processImages. */
 function buildSystemPrompt() {
   const currentDateStr = new Date().toLocaleString('en-GB', { timeZone: 'Africa/Kampala' });
   return RESEARCH_SYSTEM_PROMPT
     .replace('{CURRENT_DATE}', currentDateStr)
     .replace('{SYLLABUS_CONTEXT}', getSyllabusContext());
 }
+
 const MAP_CHUNK_CHARS = 12000;
 const MAX_TOKENS = 3000;
 
@@ -105,7 +99,6 @@ const SECURITY = {
   RATE_LIMITS: { ask: 1500, upload: 1000, image: 2000, adminLogin: 3000, payment: 30000, quiz: 2000 },
 };
 
-/* ── Rate limiting (client-side, best-effort) ── */
 const _rateBucket = new Map();
 function rateLimit(kind) {
   const min = SECURITY.RATE_LIMITS[kind] || 1000, now = Date.now();
@@ -115,8 +108,8 @@ function rateLimit(kind) {
 }
 const validateQuery = q => typeof q === 'string' ? q.trim().slice(0, SECURITY.MAX_QUERY_LENGTH) : '';
 
-const _SUPPORTED_EXT = new Set(['pdf','docx','pptx','xlsx','xls','txt','md','csv','json','html','xml','rtf']);
-const _IMAGE_EXT = new Set(['jpg','jpeg','png','gif','webp','bmp']);
+const _SUPPORTED_EXT = new Set(['pdf', 'docx', 'pptx', 'xlsx', 'xls', 'txt', 'md', 'csv', 'json', 'html', 'xml', 'rtf']);
+const _IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp']);
 function validateFile(file) {
   if (!file || typeof file !== 'object') return { ok: false, error: 'Invalid file' };
   if (!(file.size > 0)) return { ok: false, error: 'Empty file' };
@@ -137,16 +130,17 @@ async function safeFetch(url, opts = {}, timeoutMs = 90000) {
   finally { clearTimeout(timer); }
 }
 
-/* ── Console scrubbing ── */
 const _origError = console.error.bind(console);
 console.warn = (...a) => { try { _origError('[Mofie]', ...a.map(x => typeof x === 'string' ? scrubProviders(x) : x)); } catch {} };
 console.error = (...a) => { try { _origError('[Mofie]', ...a.map(x => typeof x === 'string' ? scrubProviders(x) : x)); } catch {} };
 
-/* ── State ── */
 let db = null, worker = null, workerReady = false;
 let currentAbortController = null, embedResolvers = new Map(), embedIdCounter = 0, selectedImages = [];
 let chatHistory = [];
+let chatLog = [];                              // persistent (localStorage-backed)
 const MAX_HISTORY_TURNS = 6;
+const CHAT_STORAGE_KEY = 'mofie_chat_v1';
+const MAX_STORED_MESSAGES = 30;
 const settings = { models: { ...DEFAULT_MODELS }, activeModel: 'groq' };
 const ui = { teachMode: false };
 const MODEL_MAP = { groq: 'mofie', gemini: 'beta' };
@@ -155,10 +149,9 @@ let adminToken = null, adminTokenExpiresAt = 0, _adminExpiryTimer = null;
 let eventsWired = false;
 let googleInitRetries = 0, googleInitialized = false, googleInitTimer = null;
 
-/* ── Utility ── */
 const $ = s => document.querySelector(s);
 const on = (s, e, f) => { const el = $(s); if (el) el.addEventListener(e, f); };
-const esc = (s = '') => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const esc = (s = '') => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function scrubProviders(text) {
   return String(text || '')
@@ -200,7 +193,7 @@ function getCSRFToken() {
   let t = null;
   try { t = sessionStorage.getItem('csrf_token'); } catch {}
   if (!t) {
-    try { t = crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16))).map(b => b.toString(16).padStart(2,'0')).join(''); }
+    try { t = crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16))).map(b => b.toString(16).padStart(2, '0')).join(''); }
     catch { t = Date.now().toString(36) + Math.random().toString(36).slice(2); }
     try { sessionStorage.setItem('csrf_token', t); } catch {}
   }
@@ -213,11 +206,38 @@ async function apiFetch(path, opts = {}) {
   if (auth.token) headers['Authorization'] = `Bearer ${auth.token}`;
   return safeFetch(WORKER_BASE_URL + path, { ...opts, headers });
 }
+
+/* ── Chat persistence ── */
+function loadChatFromStorage() {
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter(m => m && m.role && typeof m.content === 'string') : [];
+  } catch { return []; }
+}
+function saveChatToStorage() {
+  try { localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatLog.slice(-MAX_STORED_MESSAGES))); } catch {}
+}
 function pushHistory(role, text) {
   if (!text) return;
   const compact = role === 'assistant' ? text.replace(/## Key Terms[\s\S]*/i, '').trim().slice(0, 1200) : text.slice(0, 600);
   chatHistory.push({ role, content: compact });
   if (chatHistory.length > MAX_HISTORY_TURNS) chatHistory = chatHistory.slice(-MAX_HISTORY_TURNS);
+  chatLog.push({ role, content: String(text), ts: Date.now() });
+  saveChatToStorage();
+}
+function restoreChatUI() {
+  const stored = loadChatFromStorage();
+  if (!stored.length) return;
+  chatLog = stored;
+  chatHistory = stored.slice(-MAX_HISTORY_TURNS).map(m => ({
+    role: m.role,
+    content: m.role === 'assistant' ? String(m.content).replace(/## Key Terms[\s\S]*/i, '').trim().slice(0, 1200) : String(m.content).slice(0, 600),
+  }));
+  for (const m of stored) {
+    try { addMessage(m.role, m.content, { markdown: m.role === 'assistant', hideCopy: false }); } catch {}
+  }
 }
 
 /* ── Admin session ── */
@@ -229,7 +249,6 @@ function setAdminToken(t) {
 function clearAdminToken() { adminToken = null; adminTokenExpiresAt = 0; if (_adminExpiryTimer) clearTimeout(_adminExpiryTimer); }
 const isAdminAuthed = () => !!adminToken && Date.now() < adminTokenExpiresAt;
 
-/* ── Auth UI ── */
 function updateUserUI() {
   const u = auth.user; if (!u) return;
   const nameEl = $('#userName'); if (nameEl) nameEl.textContent = (u.name || u.email || 'User').split(' ')[0];
@@ -319,11 +338,29 @@ function enterApp() {
     wipeBtn.parentNode.appendChild(qb);
   }
   updateUserUI(); updateModelUI(); setTeachUI(); wireEvents(); updateDocCount(); renderDocsPanel();
-   ensureLevelUI();
+  ensureLevelUI();
   if (!worker) initEmbedderWorker();
   const upg = $('#upgradeBtn'), cameraBtn = $('#imageInput')?.parentElement;
   if (upg && cameraBtn && upg.parentElement !== cameraBtn.parentElement) cameraBtn.parentNode.insertBefore(upg, cameraBtn);
   window.ME?.wire?.();
+  // Restore persisted chat (last 30 msgs) — context for LLM + visual
+  restoreChatUI();
+  registerServiceWorker();
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost') return;
+  navigator.serviceWorker.register('./sw.js', { scope: './' }).then(reg => {
+    reg.addEventListener('updatefound', () => {
+      const nw = reg.installing;
+      nw?.addEventListener('statechange', () => {
+        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+          showToast('Update available — reload to apply.', 'success');
+        }
+      });
+    });
+  }).catch(() => {});
 }
 
 async function tryRestoreSession() {
@@ -449,7 +486,7 @@ async function renderAdminPayments() {
     const data = await adminJSON(await adminFetch('/api/admin/payments'), 'Failed to load payments');
     const payments = Array.isArray(data.payments) ? data.payments : [];
     if (!payments.length) { c.innerHTML = '<div class="admin-empty">No payment requests.</div>'; return; }
-    const ok = new Set(['pending','approved','rejected']);
+    const ok = new Set(['pending', 'approved', 'rejected']);
     c.innerHTML = payments.map(p => {
       const st = ok.has(p.status) ? p.status : 'unknown', pid = Number(p.id) || 0;
       return `<div class="admin-payment-row"><div><strong>${esc(p.user_email)}</strong> · ${Number(p.amount) || 0} UGX · <em>${st}</em></div><div class="p-meta">Ref: <code>${esc(p.reference)}</code> · ${esc(new Date(p.created_at).toLocaleString())}</div><div class="admin-actions">${st === 'pending' ? `<button class="admin-btn primary" data-approve="${pid}">Approve</button><button class="admin-btn danger" data-reject="${pid}">Reject</button>` : ''}<button class="admin-btn danger" data-del="${pid}">Delete</button></div></div>`;
@@ -493,7 +530,7 @@ async function loadAllDeps() {
     const l = document.createElement('link'); l.id = 'katex-css'; l.rel = 'stylesheet';
     l.href = 'https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css'; document.head.appendChild(l);
   }
-  const [pdfOk, dexieOk, markedOk, mammothOk, purifyOk, hljsOk, jszipOk, xlsxOk, tessOk, katexOk, mermaidOk, html2pdfOk] = await Promise.all([
+  const [pdfOk, dexieOk, markedOk, mammothOk, purifyOk, hljsOk, jszipOk, xlsxOk, tessOk, katexOk, mermaidOk] = await Promise.all([
     loadDep('pdfjsLib', ['https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js']),
     loadDep('Dexie', ['https://cdn.jsdelivr.net/npm/dexie@4.0.8/dist/dexie.min.js']),
     loadDep('marked', ['https://cdn.jsdelivr.net/npm/marked@12/marked.min.js']),
@@ -505,7 +542,6 @@ async function loadAllDeps() {
     loadDep('Tesseract', ['https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js']),
     loadDep('katex', ['https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js']),
     loadDep('mermaid', ['https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js']),
-    loadDep('html2pdf', ['https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js'])
   ]);
   if (pdfOk && window.pdfjsLib?.GlobalWorkerOptions) { try { pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'; } catch {} }
   if (mermaidOk && window.mermaid) { try { window.mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'strict', fontFamily: 'inherit', flowchart: { useMaxWidth: true, htmlLabels: true, curve: 'basis' } }); } catch {} }
@@ -573,10 +609,10 @@ const RESEARCH_SYSTEM_PROMPT = `You are Mofie, a world-class, patient, deeply th
 
 ## Visuals (Strict Rules)
 - **Graphs:** ONLY \`\`\`quickchart code block with strictly valid JSON (double quotes, no trailing commas). NEVER raw URLs. Ensure the data points are mathematically accurate.
-- **Anatomical & Physical Diagrams (e.g., The Heart):** Use \`\`\`svg code block. You must draw them accurately. 
+- **Anatomical & Physical Diagrams (e.g., The Heart):** Use \`\`\`svg code block. You must draw them accurately.
   - Use standard viewBox (e.g., \`viewBox="0 0 500 500"\`).
-  - Use precise paths (\`<path d="...">\`), shapes, and curves to mimic real anatomy. 
-  - Use standard colors (red for oxygenated, blue for deoxygenated blood). 
+  - Use precise paths (\`<path d="...">\`), shapes, and curves to mimic real anatomy.
+  - Use standard colors (red for oxygenated, blue for deoxygenated blood).
   - **MUST include accurate labels:** Use \`<line>\` and \`<text>\` tags to point to specific parts (e.g., Right Atrium, Aorta).
 - **Abstract flowcharts:** \`\`\`mermaid only for logic flows/timelines/cycles. Always wrap node text in "double quotes". NEVER for physical objects.`;
 
@@ -654,7 +690,7 @@ function addMessage(role, content, opts = {}) {
       if (!window.DOMPurify) { div.textContent = content; }
       else {
         const { html, stash } = renderMarkdownWithMath(content);
-        let safe = window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg','path','g','rect','circle','line','polygon','text','tspan','ellipse','defs','marker','polyline'], ADD_ATTR: ['class','target','xmlns','viewBox','x','y','rx','ry','cx','cy','r','d','fill','stroke','stroke-width','x1','y1','x2','y2','points','transform','text-anchor','font-size','font-family','dominant-baseline'] });
+        let safe = window.DOMPurify.sanitize(html, { ADD_TAGS: ['svg', 'path', 'g', 'rect', 'circle', 'line', 'polygon', 'text', 'tspan', 'ellipse', 'defs', 'marker', 'polyline'], ADD_ATTR: ['class', 'target', 'xmlns', 'viewBox', 'x', 'y', 'rx', 'ry', 'cx', 'cy', 'r', 'd', 'fill', 'stroke', 'stroke-width', 'x1', 'y1', 'x2', 'y2', 'points', 'transform', 'text-anchor', 'font-size', 'font-family', 'dominant-baseline'] });
         safe = safe.replace(/%%MATH(\d+)%%/g, (_, i) => stash[+i] ?? '');
         div.innerHTML = safe;
         div.querySelectorAll('code.language-mermaid').forEach(block => {
@@ -707,130 +743,48 @@ function addMessage(role, content, opts = {}) {
   return div;
 }
 
-/* ── Level button (always visible in the teach row) ── */
+/* ── Level button ── */
 function ensureLevelUI() {
   if (document.getElementById('levelDropdown')) return;
   const row = document.querySelector('.teach-row');
   if (!row) return;
-
   const wrap = document.createElement('div');
   wrap.className = 'model-dropdown';
   wrap.id = 'levelDropdown';
-  wrap.innerHTML = `
-    <button class="teach-btn" id="levelBtn" type="button" title="Change education level">
-      <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2"
-           fill="none" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
-        <path d="M6 12v5c3 3 9 3 12 0v-5"></path>
-      </svg>
-      <span id="levelBtnLabel">O-Level</span>
-    </button>
-    <div class="dropdown-menu hidden" id="levelMenu"
-         style="bottom:auto;top:100%;margin-top:6px;margin-bottom:0">
-      ${Object.values(LEVELS).map(l =>
-        `<button data-level="${l.id}" type="button">${l.label}
-           <span class="sub">${l.sub}</span></button>`
-      ).join('')}
-    </div>`;
+  wrap.innerHTML = `<button class="teach-btn" id="levelBtn" type="button" title="Change education level"><svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"></path><path d="M6 12v5c3 3 9 3 12 0v-5"></path></svg><span id="levelBtnLabel">O-Level</span></button><div class="dropdown-menu hidden" id="levelMenu" style="bottom:auto;top:100%;margin-top:6px;margin-bottom:0">${Object.values(LEVELS).map(l => `<button data-level="${l.id}" type="button">${l.label}<span class="sub">${l.sub}</span></button>`).join('')}</div>`;
   row.insertBefore(wrap, row.firstChild);
-
-  document.getElementById('levelBtn').addEventListener('click', e => {
-    e.stopPropagation();
-    document.getElementById('levelMenu').classList.toggle('hidden');
-  });
+  document.getElementById('levelBtn').addEventListener('click', e => { e.stopPropagation(); document.getElementById('levelMenu').classList.toggle('hidden'); });
   document.getElementById('levelMenu').querySelectorAll('button').forEach(b => {
-    b.addEventListener('click', () => {
-      setEducationLevel(b.dataset.level);
-      document.getElementById('levelMenu').classList.add('hidden');
-    });
+    b.addEventListener('click', () => { setEducationLevel(b.dataset.level); document.getElementById('levelMenu').classList.add('hidden'); });
   });
-  document.addEventListener('click', e => {
-    if (!wrap.contains(e.target)) document.getElementById('levelMenu').classList.add('hidden');
-  });
-
+  document.addEventListener('click', e => { if (!wrap.contains(e.target)) document.getElementById('levelMenu').classList.add('hidden'); });
   renderLevelButton();
 }
-
 function renderLevelButton() {
   const label = document.getElementById('levelBtnLabel');
   if (label) label.textContent = LEVELS[educationLevel].label;
-  document.querySelectorAll('#levelMenu button').forEach(b => {
-    b.classList.toggle('active', b.dataset.level === educationLevel);
-  });
+  document.querySelectorAll('#levelMenu button').forEach(b => b.classList.toggle('active', b.dataset.level === educationLevel));
 }
 
-/* ── Profile modal (tap avatar → set country + level) ── */
 function ensureProfileModal() {
   if (document.getElementById('profileModal')) return;
-
   const m = document.createElement('div');
-  m.id = 'profileModal';
-  m.className = 'modal-overlay hidden';
-  m.style.zIndex = '3000';
-
-  const levelBtns = Object.values(LEVELS).map(l =>
-    `<button type="button" class="teach-btn" data-level="${l.id}">${l.label}</button>`
-  ).join('');
-
-  const countryBtns = Object.values(COUNTRIES).map(c =>
-    `<button type="button" class="teach-btn" data-country="${c.code}"
-       style="justify-content:flex-start">${c.flag} ${c.name}</button>`
-  ).join('');
-
-  m.innerHTML = `
-    <div class="modal-box" style="max-width:420px;gap:18px">
-      <div style="text-align:center">
-        <h2 style="margin:0 0 4px;font-size:1.1rem;font-weight:700">Study Settings</h2>
-        <p style="margin:0;font-size:0.78rem;color:var(--muted)">
-          Mofie adapts answers, examples &amp; past papers to your curriculum
-        </p>
-      </div>
-
-      <div>
-        <label style="display:block;font-size:.7rem;font-weight:700;letter-spacing:.05em;
-                      text-transform:uppercase;color:var(--muted);margin-bottom:8px">Level</label>
-        <div style="display:flex;gap:6px;flex-wrap:wrap" id="profileLevelRow">${levelBtns}</div>
-      </div>
-
-      <div>
-        <label style="display:block;font-size:.7rem;font-weight:700;letter-spacing:.05em;
-                      text-transform:uppercase;color:var(--muted);margin-bottom:8px">
-          Country / Exam Board</label>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"
-             id="profileCountryGrid">${countryBtns}</div>
-      </div>
-
-      <div class="modal-actions">
-        <button type="button" class="modal-btn confirm-btn" id="profileDone">Done</button>
-      </div>
-    </div>`;
-
+  m.id = 'profileModal'; m.className = 'modal-overlay hidden'; m.style.zIndex = '3000';
+  const levelBtns = Object.values(LEVELS).map(l => `<button type="button" class="teach-btn" data-level="${l.id}">${l.label}</button>`).join('');
+  const countryBtns = Object.values(COUNTRIES).map(c => `<button type="button" class="teach-btn" data-country="${c.code}" style="justify-content:flex-start">${c.flag} ${c.name}</button>`).join('');
+  m.innerHTML = `<div class="modal-box" style="max-width:420px;gap:18px"><div style="text-align:center"><h2 style="margin:0 0 4px;font-size:1.1rem;font-weight:700">Study Settings</h2><p style="margin:0;font-size:0.78rem;color:var(--muted)">Mofie adapts answers, examples &amp; past papers to your curriculum</p></div><div><label style="display:block;font-size:.7rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-bottom:8px">Level</label><div style="display:flex;gap:6px;flex-wrap:wrap" id="profileLevelRow">${levelBtns}</div></div><div><label style="display:block;font-size:.7rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-bottom:8px">Country / Exam Board</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px" id="profileCountryGrid">${countryBtns}</div></div><div class="modal-actions"><button type="button" class="modal-btn confirm-btn" id="profileDone">Done</button></div></div>`;
   document.body.appendChild(m);
-
   m.addEventListener('click', e => { if (e.target === m) m.classList.add('hidden'); });
   m.querySelector('#profileDone').addEventListener('click', () => m.classList.add('hidden'));
-  m.querySelectorAll('[data-level]').forEach(b =>
-    b.addEventListener('click', () => setEducationLevel(b.dataset.level)));
-  m.querySelectorAll('[data-country]').forEach(b =>
-    b.addEventListener('click', () => setCountry(b.dataset.country)));
-
+  m.querySelectorAll('[data-level]').forEach(b => b.addEventListener('click', () => setEducationLevel(b.dataset.level)));
+  m.querySelectorAll('[data-country]').forEach(b => b.addEventListener('click', () => setCountry(b.dataset.country)));
   renderProfileModal();
 }
-
 function renderProfileModal() {
-  document.querySelectorAll('#profileLevelRow [data-level]').forEach(b => {
-    b.classList.toggle('active', b.dataset.level === educationLevel);
-  });
-  document.querySelectorAll('#profileCountryGrid [data-country]').forEach(b => {
-    b.classList.toggle('active', b.dataset.country === countryCode);
-  });
+  document.querySelectorAll('#profileLevelRow [data-level]').forEach(b => b.classList.toggle('active', b.dataset.level === educationLevel));
+  document.querySelectorAll('#profileCountryGrid [data-country]').forEach(b => b.classList.toggle('active', b.dataset.country === countryCode));
 }
-
-function openProfileModal() {
-  ensureProfileModal();
-  renderProfileModal();
-  document.getElementById('profileModal').classList.remove('hidden');
-}
+function openProfileModal() { ensureProfileModal(); renderProfileModal(); document.getElementById('profileModal').classList.remove('hidden'); }
 
 function addSuggestionChips(bubble, src) {
   if (!bubble || !src) return;
@@ -904,23 +858,24 @@ async function wipeData() {
   try { await db.mastery?.clear(); await db.cards?.clear(); await db.mistakes?.clear(); await db.concepts?.clear(); await db.sessions?.clear(); await db.quizzes?.clear(); } catch {}
   const chat = $('#chatWindow'); if (chat) chat.innerHTML = '';
   $('#emptyState')?.classList.remove('hidden');
-  chatHistory = [];
+  chatHistory = []; chatLog = [];
+  try { localStorage.removeItem(CHAT_STORAGE_KEY); } catch {}
   await renderDocsPanel(); await updateDocCount();
   settings.activeModel = 'groq'; ui.teachMode = false; setTeachUI(); updateModelUI();
 }
 
-/* ── LaTeX → Unicode (used by renderMarkdownWithMath fallback + Word export) ── */
+/* ── LaTeX → Unicode ── */
 function latexToUnicode(tex) {
   let s = String(tex).trim();
   s = s.replace(/\\(left|right|bigl|bigr|Bigl|Bigr|biggl|biggr|Biggl|Biggr|big|Big|bigg|Bigg)\b/g, '');
   for (let i = 0; i < 3; i++) s = s.replace(/\\(text|textrm|textnormal|mathrm|mathbf|mathit|mathsf|mathtt|operatorname|mbox)\{([^{}]*)\}/g, '$2');
   for (let i = 0; i < 4; i++) s = s.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '($1)/($2)');
   s = s.replace(/\\sqrt\[([^\]]*)\]\{([^{}]*)\}/g, '($1)√($2)').replace(/\\sqrt\{([^{}]*)\}/g, '√($1)').replace(/\\sqrt\s*([a-zA-Z0-9])/g, '√$1');
-  const cmds = { 'rightarrow':'→','to':'→','leftarrow':'←','Rightarrow':'⇒','Leftarrow':'⇐','implies':'⟹','leftrightarrow':'↔','Leftrightarrow':'⇔','iff':'⟺','rightleftharpoons':'⇌','uparrow':'↑','downarrow':'↓','Delta':'Δ','delta':'δ','nabla':'∇','alpha':'α','beta':'β','gamma':'γ','epsilon':'ε','theta':'θ','lambda':'λ','mu':'μ','pi':'π','rho':'ρ','sigma':'σ','tau':'τ','phi':'φ','chi':'χ','psi':'ψ','omega':'ω','Gamma':'Γ','Theta':'Θ','Lambda':'Λ','Pi':'Π','Sigma':'Σ','Phi':'Φ','Psi':'Ψ','Omega':'Ω','cdot':'·','times':'×','div':'÷','pm':'±','mp':'∓','leq':'≤','le':'≤','geq':'≥','ge':'≥','neq':'≠','ne':'≠','approx':'≈','equiv':'≡','sim':'∼','infty':'∞','propto':'∝','partial':'∂','sum':'Σ','prod':'Π','int':'∫','oint':'∮','circ':'°','ldots':'…','cdots':'⋯','dots':'…','angle':'∠','perp':'⊥','parallel':'∥','in':'∈','notin':'∉','subset':'⊂','supset':'⊃','subseteq':'⊆','supseteq':'⊇','cup':'∪','cap':'∩','emptyset':'∅','forall':'∀','exists':'∃','land':'∧','lor':'∨','neg':'¬','prime':'′','langle':'⟨','rangle':'⟩','hbar':'ℏ','ell':'ℓ' };
+  const cmds = { 'rightarrow': '→', 'to': '→', 'leftarrow': '←', 'Rightarrow': '⇒', 'Leftarrow': '⇐', 'implies': '⟹', 'leftrightarrow': '↔', 'Leftrightarrow': '⇔', 'iff': '⟺', 'rightleftharpoons': '⇌', 'uparrow': '↑', 'downarrow': '↓', 'Delta': 'Δ', 'delta': 'δ', 'nabla': '∇', 'alpha': 'α', 'beta': 'β', 'gamma': 'γ', 'epsilon': 'ε', 'theta': 'θ', 'lambda': 'λ', 'mu': 'μ', 'pi': 'π', 'rho': 'ρ', 'sigma': 'σ', 'tau': 'τ', 'phi': 'φ', 'chi': 'χ', 'psi': 'ψ', 'omega': 'ω', 'Gamma': 'Γ', 'Theta': 'Θ', 'Lambda': 'Λ', 'Pi': 'Π', 'Sigma': 'Σ', 'Phi': 'Φ', 'Psi': 'Ψ', 'Omega': 'Ω', 'cdot': '·', 'times': '×', 'div': '÷', 'pm': '±', 'mp': '∓', 'leq': '≤', 'le': '≤', 'geq': '≥', 'ge': '≥', 'neq': '≠', 'ne': '≠', 'approx': '≈', 'equiv': '≡', 'sim': '∼', 'infty': '∞', 'propto': '∝', 'partial': '∂', 'sum': 'Σ', 'prod': 'Π', 'int': '∫', 'oint': '∮', 'circ': '°', 'ldots': '…', 'cdots': '⋯', 'dots': '…', 'angle': '∠', 'perp': '⊥', 'parallel': '∥', 'in': '∈', 'notin': '∉', 'subset': '⊂', 'supset': '⊃', 'subseteq': '⊆', 'supseteq': '⊇', 'cup': '∪', 'cap': '∩', 'emptyset': '∅', 'forall': '∀', 'exists': '∃', 'land': '∧', 'lor': '∨', 'neg': '¬', 'prime': '′', 'langle': '⟨', 'rangle': '⟩', 'hbar': 'ℏ', 'ell': 'ℓ' };
   s = s.replace(/\\([a-zA-Z]+)\s*/g, (m, n) => cmds[n] !== undefined ? cmds[n] : '');
   s = s.replace(/\\[,;:! ]/g, ' ').replace(/\\(quad|qquad|enspace|thinspace)\b/g, ' ').replace(/\\([{}%$&#_])/g, '$1');
-  const sub = {'0':'₀','1':'₁','2':'₂','3':'₃','4':'₄','5':'₅','6':'₆','7':'₇','8':'₈','9':'₉','+':'₊','-':'₋','=':'₌','(':'₍',')':'₎','a':'ₐ','e':'ₑ','h':'ₕ','i':'ᵢ','j':'ⱼ','k':'ₖ','l':'ₗ','m':'ₘ','n':'ₙ','o':'ₒ','p':'ₚ','r':'ᵣ','s':'ₛ','t':'ₜ','u':'ᵤ','v':'ᵥ','x':'ₓ'};
-  const sup = {'0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','+':'⁺','-':'⁻','=':'⁼','(':'⁽',')':'⁾','n':'ⁿ','i':'ⁱ'};
+  const sub = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', '+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎', 'a': 'ₐ', 'e': 'ₑ', 'h': 'ₕ', 'i': 'ᵢ', 'j': 'ⱼ', 'k': 'ₖ', 'l': 'ₗ', 'm': 'ₘ', 'n': 'ₙ', 'o': 'ₒ', 'p': 'ₚ', 'r': 'ᵣ', 's': 'ₛ', 't': 'ₜ', 'u': 'ᵤ', 'v': 'ᵥ', 'x': 'ₓ' };
+  const sup = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', 'n': 'ⁿ', 'i': 'ⁱ' };
   const map = (str, m) => Array.from(str).map(c => m[c] !== undefined ? m[c] : c).join('');
   for (let i = 0; i < 3; i++) { s = s.replace(/_\{([^{}]+)\}/g, (x, c) => map(c, sub)).replace(/\^\{([^{}]+)\}/g, (x, c) => map(c, sup)); }
   s = s.replace(/_([0-9a-zA-Z+\-=()])/g, (x, c) => sub[c] ?? c).replace(/\^([0-9a-zA-Z+\-=()])/g, (x, c) => sup[c] ?? c);
@@ -946,7 +901,7 @@ function chunkText(text, target = 500, overlap = 100) {
 function cosine(a, b) {
   if (!a?.length || !b?.length || a.length !== b.length) return 0;
   let d = 0, na = 0, nb = 0;
-  for (let i = 0; i < a.length; i++) { d += a[i]*b[i]; na += a[i]*a[i]; nb += b[i]*b[i]; }
+  for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
   return d / (Math.sqrt(na) * Math.sqrt(nb) + 1e-9);
 }
 function keywordScore(q, t) {
@@ -991,38 +946,100 @@ async function webSearch(query, max = 3) {
   } catch { return []; }
 }
 
-async function callProvider(name, system, user, signal, retries = 1, maxTokens = 4096, jsonMode = false) {
+/* ── LLM bridge — streaming-aware ── */
+async function callProvider(name, system, user, signal, retries = 1, maxTokens = 4096, jsonMode = false, onChunk = null) {
   const model = settings.models[name]; if (!model) throw new Error('Service temporarily unavailable');
+  const wantStream = !!onChunk && !jsonMode;
   const attempt = async () => {
     let url, body;
     if (name === 'gemini') {
-      url = `${WORKER_BASE_URL}?provider=gemini&model=${encodeURIComponent(model)}`;
+      url = `${WORKER_BASE_URL}?provider=gemini&model=${encodeURIComponent(model)}${wantStream ? '&stream=true' : ''}`;
       const genConfig = { temperature: 0.2, maxOutputTokens: maxTokens };
       if (jsonMode) genConfig.responseMimeType = 'application/json';
       const contents = [
         { role: 'user', parts: [{ text: `SYSTEM INSTRUCTIONS:\n${system}` }] },
         { role: 'model', parts: [{ text: 'Understood.' }] },
         ...chatHistory.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-        { role: 'user', parts: [{ text: user }] }
+        { role: 'user', parts: [{ text: user }] },
       ];
       body = JSON.stringify({ contents, generationConfig: genConfig });
     } else {
       url = `${WORKER_BASE_URL}?provider=groq`;
       const req = { model, messages: [{ role: 'system', content: system }, ...chatHistory, { role: 'user', content: user }], temperature: 0.2, max_tokens: maxTokens };
       if (jsonMode) req.response_format = { type: 'json_object' };
+      if (wantStream) req.stream = true;
       body = JSON.stringify(req);
     }
     const headers = { 'Content-Type': 'application/json' };
     if (auth.token) headers['Authorization'] = `Bearer ${auth.token}`;
     const res = await safeFetch(url, { method: 'POST', headers, body, signal }, 120000);
     try { const uh = res.headers.get('X-Mofie-User'); if (uh) { auth.user = JSON.parse(uh); updateUserUI(); } } catch {}
-    const raw = await res.text(); let data = {}; try { data = raw ? JSON.parse(raw) : {}; } catch {}
-    if (!res.ok || data.error) {
+    if (!res.ok) {
+      let data = {}; try { data = await res.json(); } catch {}
       if (res.status === 402) throw Object.assign(new Error('quota_exceeded'), { paywall: data.paywall, status: 402 });
       if (res.status === 429) throw Object.assign(new Error('Too many requests. Please slow down.'), { status: 429 });
       if (res.status === 401 || res.status === 403) throw Object.assign(new Error('Session expired.'), { status: res.status });
       const msg = (typeof data?.error === 'string' && data.error) || data?.error?.message || data?.message || `HTTP ${res.status}`;
       throw Object.assign(new Error(scrubProviders(msg) || 'Request failed'), { status: res.status });
+    }
+
+    // Streaming path — SSE from Groq or Gemini
+    if (wantStream && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      const ct = (res.headers.get('Content-Type') || '').toLowerCase();
+      let sseBuffer = '';
+      let rawBuffer = '';
+      let fullText = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        rawBuffer += chunk;
+        sseBuffer += chunk;
+        const lines = sseBuffer.split('\n');
+        sseBuffer = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          let jsonStr = null;
+          if (trimmed.startsWith('data: ')) jsonStr = trimmed.slice(6).trim();
+          else if (trimmed.startsWith('data:')) jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          try {
+            const obj = JSON.parse(jsonStr);
+            let delta = '';
+            if (name === 'gemini') {
+              delta = (obj.candidates?.[0]?.content?.parts || []).map(p => p?.text || '').join('');
+            } else {
+              delta = obj.choices?.[0]?.delta?.content || '';
+            }
+            if (delta) {
+              fullText += delta;
+              try { onChunk(delta, fullText); } catch {}
+            }
+          } catch {}
+        }
+      }
+      if (fullText) return { text: fullText, model };
+      // Fallback: worker returned non-streaming JSON
+      if (rawBuffer) {
+        try {
+          const data = JSON.parse(rawBuffer);
+          const text = name === 'gemini'
+            ? (data.candidates?.[0]?.content?.parts || []).map(p => p?.text || '').join('')
+            : (data.choices?.[0]?.message?.content || '');
+          if (text) return { text, model };
+        } catch {}
+      }
+      throw new Error('Empty response from AI');
+    }
+
+    // Non-streaming path
+    const raw = await res.text(); let data = {}; try { data = raw ? JSON.parse(raw) : {}; } catch {}
+    if (data.error) {
+      const msg = (typeof data.error === 'string' && data.error) || data.error?.message || 'Request failed';
+      throw Object.assign(new Error(scrubProviders(msg)), { status: res.status });
     }
     if (name === 'gemini') {
       const text = (data.candidates?.[0]?.content?.parts || []).map(p => p?.text || '').join('');
@@ -1081,14 +1098,14 @@ async function extractPdfText(buf) {
 async function extractDocxText(buf) { if (!window.mammoth) throw new Error('Word parser not ready'); const r = await mammoth.extractRawText({ arrayBuffer: buf }); return { text: r.value, pages: 1 }; }
 const extractTextFile = async f => ({ text: await f.text(), pages: 1 });
 
-/* ── OCR ── */
+/* ── OCR + homework ── */
 async function processImages(files, userQ = '') {
   files = files.slice(0, SECURITY.MAX_FILES_PER_BATCH);
   if (!window.Tesseract) { addMessage('assistant', '**Scanner not ready.** Please wait and try again.', { hideCopy: true }); return; }
   addMessage('user', userQ || `(Scanned ${files.length} image${files.length > 1 ? 's' : ''})`);
   const thinking = addMessage('assistant', '', { isThinking: true });
   currentAbortController = new AbortController(); setRunningState(true, 'Scanning images...');
-  let tess = null;
+  let tess = null, draftBubble = null;
   try {
     let combined = '';
     tess = await Tesseract.createWorker('eng', 1, { logger: m => { if (m.status === 'recognizing text') setRunningState(true, `Scanning: ${Math.round(m.progress * 100)}%`); } });
@@ -1102,13 +1119,19 @@ async function processImages(files, userQ = '') {
     setRunningState(true, 'Analyzing...');
     const up = HOMEWORK_PROMPT.replace('{text}', combined.slice(0, MAP_CHUNK_CHARS * 2)).replace('{question}', userQ || 'Please help me with this homework.');
     const finalSystemPrompt = buildSystemPrompt();
-    const { text: answer } = await callProvider(settings.activeModel, finalSystemPrompt, up, currentAbortController.signal, 1, 4096);
+    const onChunk = (delta, full) => {
+      if (!draftBubble) { thinking?.remove(); draftBubble = addMessage('assistant', '', { markdown: false, hideCopy: true }); }
+      draftBubble.textContent = full;
+      const chat = $('#chatWindow'); if (chat) chat.scrollTop = chat.scrollHeight;
+    };
+    const { text: answer } = await callProvider(settings.activeModel, finalSystemPrompt, up, currentAbortController.signal, 1, 4096, false, onChunk);
     thinking?.remove();
+    if (draftBubble) draftBubble.remove();
     addMessage('assistant', answer, { markdown: true });
     pushHistory('user', userQ || '[Uploaded homework image]'); pushHistory('assistant', answer);
     window.ME?.onAnswer?.(userQ || '[Uploaded homework image]', answer).catch(() => {});
   } catch (e) {
-    thinking?.remove();
+    thinking?.remove(); draftBubble?.remove();
     if (e.name === 'AbortError') addMessage('assistant', '_Cancelled._', { hideCopy: true });
     else if (e.paywall) showPaywall(e.paywall);
     else addMessage('assistant', friendlyError(e), { hideCopy: true });
@@ -1118,7 +1141,7 @@ async function processImages(files, userQ = '') {
   }
 }
 
-/* ── Main query ── */
+/* ── Main query — streaming ── */
 async function handleQuery(query, images = []) {
   const hasImages = images.length > 0;
   query = validateQuery(query);
@@ -1131,6 +1154,7 @@ async function handleQuery(query, images = []) {
   addMessage('user', query);
   currentAbortController = new AbortController(); setRunningState(true, 'Thinking...');
   const thinking = addMessage('assistant', '', { isThinking: true });
+  let draftBubble = null;
   try {
     let context = '', sources = [];
     if (db) {
@@ -1154,16 +1178,22 @@ async function handleQuery(query, images = []) {
     if (ui.teachMode) prompt = TEACHER_PROMPT.replace('{question}', query).replace('{context}', context || 'No notes.').replace('{web}', web ? `WEB CONTEXT:\n${web}` : '');
     else if (context || web) prompt = ENHANCED_ANSWER_PROMPT.replace('{question}', query).replace('{context}', context + (web ? `\n\nWEB:\n${web}` : ''));
     else prompt = GENERAL_STUDY_PROMPT.replace('{question}', query);
-    
     const finalSystemPrompt = buildSystemPrompt();
-    const { text: answer } = await callProvider(settings.activeModel, finalSystemPrompt, prompt, currentAbortController.signal);
-    
+
+    const onChunk = (delta, full) => {
+      if (!draftBubble) { thinking?.remove(); draftBubble = addMessage('assistant', '', { markdown: false, hideCopy: true }); }
+      draftBubble.textContent = full;
+      const chat = $('#chatWindow'); if (chat) chat.scrollTop = chat.scrollHeight;
+    };
+
+    const { text: answer } = await callProvider(settings.activeModel, finalSystemPrompt, prompt, currentAbortController.signal, 1, 4096, false, onChunk);
     thinking?.remove();
+    if (draftBubble) draftBubble.remove();
     addMessage('assistant', answer, { markdown: true, sources });
     pushHistory('user', query); pushHistory('assistant', answer);
     window.ME?.onAnswer?.(query, answer).catch(() => {});
   } catch (e) {
-    thinking?.remove();
+    thinking?.remove(); draftBubble?.remove();
     if (e.name === 'AbortError') addMessage('assistant', '_Request cancelled._', { hideCopy: true });
     else if (e.paywall) showPaywall(e.paywall);
     else addMessage('assistant', friendlyError(e), { hideCopy: true });
@@ -1203,10 +1233,23 @@ async function handleFileUploads(files) {
   if (ok) showToast(`${ok} file(s) ready`, 'success');
 }
 
+/* ── Online/offline banner ── */
+function updateOnlineStatus() {
+  const isOnline = navigator.onLine;
+  let banner = document.getElementById('offlineBanner');
+  if (isOnline) { if (banner) banner.remove(); return; }
+  if (banner) return;
+  banner = document.createElement('div');
+  banner.id = 'offlineBanner';
+  banner.textContent = '📴 Offline — local documents only';
+  banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#92400e;color:white;padding:8px 12px;text-align:center;font-size:13px;font-weight:600;box-shadow:0 2px 6px rgba(0,0,0,.4);';
+  document.body.appendChild(banner);
+}
+
 /* ── Events ── */
 function wireEvents() {
   if (eventsWired) return; eventsWired = true;
-   $('#userBadge')?.addEventListener('click', openProfileModal);
+  $('#userBadge')?.addEventListener('click', openProfileModal);
   let taps = 0, timer = null;
   $('#logoTrigger')?.addEventListener('click', () => { taps++; clearTimeout(timer); timer = setTimeout(() => taps = 0, 800); if (taps >= 5) { taps = 0; openAdmin(); } });
   $('#modelDropdownBtn')?.addEventListener('click', e => { e.stopPropagation(); $('#modelMenu')?.classList.toggle('hidden'); });
@@ -1222,7 +1265,12 @@ function wireEvents() {
   });
   $('#queryInput')?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#askBtn')?.click(); } });
   $('#teachBtn')?.addEventListener('click', () => { ui.teachMode = !ui.teachMode; setTeachUI(); });
-  $('#clearBtn')?.addEventListener('click', () => { const chat = $('#chatWindow'); if (chat) chat.innerHTML = ''; $('#emptyState')?.classList.remove('hidden'); chatHistory = []; });
+  $('#clearBtn')?.addEventListener('click', () => {
+    const chat = $('#chatWindow'); if (chat) chat.innerHTML = '';
+    $('#emptyState')?.classList.remove('hidden');
+    chatHistory = []; chatLog = [];
+    saveChatToStorage();
+  });
   $('#wipeBtn')?.addEventListener('click', wipeData);
   $('#fileInput')?.addEventListener('change', e => { const f = Array.from(e.target.files || []); e.target.value = ''; if (f.length) handleFileUploads(f); });
   $('#imageInput')?.addEventListener('change', e => { const f = Array.from(e.target.files || []); e.target.value = ''; if (f.length) handleFileUploads(f); });
@@ -1251,6 +1299,9 @@ function wireEvents() {
     }
   });
   document.addEventListener('click', e => { if (!e.target.closest('#docsPanel')) document.querySelectorAll('#docsPanel .menu-content').forEach(m => m.classList.add('hidden')); });
+  window.addEventListener('online', updateOnlineStatus);
+  window.addEventListener('offline', updateOnlineStatus);
+  updateOnlineStatus();
 }
 
 /* ── DB & boot ── */
@@ -1289,14 +1340,15 @@ async function init() {
 window.App = {
   callProvider, addMessage, showToast, esc, safeFetch, scrubProviders, friendlyError,
   renderMarkdownWithMath, pushHistory, setRunningState, handleQuery, latexToUnicode,
-  getSyllabusContext, buildSystemPrompt,                                 // ← new
+  getSyllabusContext, buildSystemPrompt,
+  consumeQuota, showPaywall,                  // ← new: ME can now enforce quota
   get auth() { return auth; },
   get settings() { return settings; },
   get ui() { return ui; },
   get db() { return db; },
-  get educationLevel() { return educationLevel; },                       // ← new
-  get countryCode()    { return countryCode; },                          // ← new
-  COUNTRIES, LEVELS,                                                     // ← new
+  get educationLevel() { return educationLevel; },
+  get countryCode() { return countryCode; },
+  COUNTRIES, LEVELS,
 };
 window.renderMarkdownWithMath = renderMarkdownWithMath;
 window.handleQuery = handleQuery;
